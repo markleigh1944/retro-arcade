@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>SWARM</title>
+<meta name="claude:search" content="SWARM, a fixed-shooter arcade game in the space-invaders genre. Drag to steer a ship along the bottom of the screen, hold to fire at descending waves of enemies, and hide behind shields. Dark navy screen with neon cyan and yellow.">
+<meta name="theme-color" content="#0b0d1a">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/swarm-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#0b0d1a;color:#eef;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+body{font:600 16px/1.3 ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+canvas{display:block;width:100vw;height:100dvh}
+#ui{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;padding:24px;background:rgba(11,13,26,.72)}
+#ui.off{display:none}
+#ui h1{font-size:clamp(48px,16vw,84px);letter-spacing:.12em;margin:0;color:#7cf7ff;text-shadow:0 0 18px #19c6d6}
+#ui p{margin:0;color:#b8bde0;max-width:30ch}
+#ui .big{font-size:22px;color:#fff}
+#go{font:inherit;font-size:22px;letter-spacing:.1em;color:#0b0d1a;background:#ffd23f;border:0;border-radius:14px;padding:16px 40px;margin-top:8px;cursor:pointer}
+#go:active{transform:scale(.96)}
+#inst{font:inherit;font-size:16px;letter-spacing:.08em;color:#ffd23f;background:none;border:2px solid #ffd23f;border-radius:12px;padding:12px 24px;cursor:pointer}
+#menu{font-size:15px;letter-spacing:.08em;color:#7cf7ff;text-decoration:none;padding:10px 16px}
+#how{font-size:14px;color:#8a90b8!important}
+[hidden]{display:none!important}
+#go:focus-visible,.icon:focus-visible{outline:3px solid #fff;outline-offset:3px}
+.icon{position:fixed;top:6px;width:44px;height:44px;border:0;border-radius:10px;background:rgba(255,255,255,.08);color:#eef;font:inherit;font-size:18px;cursor:pointer}
+#pause{right:8px}#mute{right:58px}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="SWARM game"></canvas>
+<button class="icon" id="pause" aria-label="Pause">II</button>
+<button class="icon" id="mute" aria-label="Sound on or off">♪</button>
+<div id="ui">
+  <h1>SWARM</h1>
+  <p id="msg">Drag anywhere to steer. While your finger is down you keep firing. Hide behind the shields.</p>
+  <p class="big" id="best"></p>
+  <button id="go">PLAY</button>
+  <button id="inst" hidden>INSTALL APP</button>
+  <p id="how" hidden></p>
+  <a id="menu" href="index.html">&#9664; ARCADE MENU</a>
+</div>
+<script>
+(()=>{
+const cv=document.getElementById('c'),x=cv.getContext('2d');
+const ui=document.getElementById('ui'),msg=document.getElementById('msg'),bestEl=document.getElementById('best'),go=document.getElementById('go');
+const W=360; let H=640,S=1,DPR=1;
+const store={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}}};
+let best=+store.get('swarm-best')||0, muted=store.get('swarm-mute')==='1';
+document.getElementById('mute').textContent=muted?'×':'♪';
+
+function resize(){DPR=Math.min(devicePixelRatio||1,3);S=innerWidth/W;H=Math.max(480,innerHeight/S);cv.width=innerWidth*DPR;cv.height=innerHeight*DPR;if(g)g.ship.y=H-70}
+addEventListener('resize',resize);
+
+// ---------- sound ----------
+let ac=null;
+function tone(f,d,type='square',v=.05,slide=0){if(muted)return;try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();const o=ac.createOscillator(),a=ac.createGain(),t=ac.currentTime;o.type=type;o.frequency.setValueAtTime(f,t);if(slide)o.frequency.exponentialRampToValueAtTime(Math.max(30,f+slide),t+d);a.gain.setValueAtTime(v,t);a.gain.exponentialRampToValueAtTime(.0001,t+d);o.connect(a).connect(ac.destination);o.start(t);o.stop(t+d)}catch(e){}}
+const buzz=ms=>{if(!muted&&navigator.vibrate)navigator.vibrate(ms)};
+
+// ---------- stars ----------
+const stars=Array.from({length:70},()=>({x:Math.random()*W,y:Math.random()*900,s:Math.random()*1.4+.3,v:Math.random()*14+6}));
+
+// ---------- game ----------
+let g=null,state='title',last=0,touchX=null,firing=false,keys={};
+const COLS=8,ROWS=5,TYPES=[2,1,1,0,0],PTS=[10,20,40],COL=['#9dff6b','#7cf7ff','#ff6bd6'];
+
+function newGame(){g={score:0,lives:3,wave:0,ship:{x:W/2,y:H-70,cool:0,hit:0},shots:[],bombs:[],parts:[],swarm:[],orb:null,orbT:12,shields:[]};nextWave();}
+function nextWave(){
+  g.wave++;g.swarm=[];g.shots=[];g.bombs=[];
+  const top=90+Math.min(g.wave-1,5)*14;
+  for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++)g.swarm.push({c,r,t:TYPES[r],x:30+c*34,y:top+r*30,alive:1});
+  g.dir=1;g.stepT=0;g.frame=0;g.bombT=1.5;g.banner=2;
+  buildShields();
+}
+function buildShields(){
+  g.shields=[];const y=H-140;
+  for(let i=0;i<4;i++){const cx=45+i*90;
+    for(let r=0;r<5;r++)for(let c=0;c<9;c++){
+      const dx=c-4,dy=r; if(dy===0&&Math.abs(dx)>3)continue; if(r>=3&&Math.abs(dx)<2)continue;
+      g.shields.push({x:cx-18+c*4,y:y+r*4,hp:2});}}
+}
+function alive(){return g.swarm.filter(a=>a.alive)}
+function bounds(){let l=1e9,r=-1e9,b=-1e9;for(const a of g.swarm)if(a.alive){l=Math.min(l,a.x);r=Math.max(r,a.x);b=Math.max(b,a.y)}return{l,r,b}}
+
+function burst(px,py,col,n=12){for(let i=0;i<n;i++){const a=Math.random()*6.28,s=Math.random()*120+30;g.parts.push({x:px,y:py,vx:Math.cos(a)*s,vy:Math.sin(a)*s,life:.5+Math.random()*.3,col})}}
+
+function hitShield(b){for(const s of g.shields)if(s.hp>0&&b.x>s.x-2&&b.x<s.x+6&&b.y>s.y-4&&b.y<s.y+6){s.hp--;return true}return false}
+
+function update(dt){
+  for(const s of stars){s.y+=s.v*dt;if(s.y>H){s.y=0;s.x=Math.random()*W}}
+  for(const p of g.parts){p.x+=p.vx*dt;p.y+=p.vy*dt;p.vx*=.96;p.vy*=.96;p.life-=dt}
+  g.parts=g.parts.filter(p=>p.life>0);
+  if(state!=='play')return;
+  if(g.banner>0)g.banner-=dt;
+  const sh=g.ship;
+  // move ship
+  if(sh.hit>0){sh.hit-=dt;if(sh.hit<=0&&g.lives<=0)return gameOver()}
+  else{
+    let tx=sh.x;
+    if(touchX!==null)tx=touchX;
+    if(keys.ArrowLeft||keys.a)tx=sh.x-400;
+    if(keys.ArrowRight||keys.d)tx=sh.x+400;
+    const d=tx-sh.x,max=320*dt;sh.x+=Math.max(-max,Math.min(max,d));
+    sh.x=Math.max(16,Math.min(W-16,sh.x));
+    sh.cool-=dt;
+    if((firing||keys[' '])&&sh.cool<=0&&g.shots.length<2){g.shots.push({x:sh.x,y:sh.y-14});sh.cool=.32;tone(880,.08,'square',.03,-500)}
+  }
+  // shots
+  for(const s of g.shots)s.y-=520*dt;
+  g.shots=g.shots.filter(s=>{
+    if(s.y<0)return false;
+    if(hitShield(s))return false;
+    for(const a of g.swarm)if(a.alive&&Math.abs(s.x-a.x)<13&&Math.abs(s.y-a.y)<11){a.alive=0;g.score+=PTS[a.t];burst(a.x,a.y,COL[a.t]);tone(220,.15,'sawtooth',.05,-150);return false}
+    if(g.orb&&Math.abs(s.x-g.orb.x)<16&&Math.abs(s.y-g.orb.y)<10){const p=[50,100,150,300][Math.random()*4|0];g.score+=p;burst(g.orb.x,g.orb.y,'#ffd23f',24);g.float={x:g.orb.x,y:g.orb.y,t:1,txt:'+'+p};g.orb=null;tone(520,.3,'triangle',.07,600);return false}
+    return true});
+  // swarm march
+  const n=alive().length;
+  if(n===0){g.score+=100*g.wave;tone(660,.4,'triangle',.06,400);return nextWave()}
+  const interval=Math.max(.05,(.55-g.wave*.03)*(n/(ROWS*COLS))+.04);
+  g.stepT+=dt;
+  if(g.stepT>=interval){g.stepT=0;g.frame^=1;
+    const b=bounds();let down=false;
+    if((g.dir>0&&b.r+8>W-10)||(g.dir<0&&b.l-8<10)){g.dir*=-1;down=true}
+    for(const a of g.swarm){if(down)a.y+=12;else a.x+=6*g.dir}
+    tone(g.frame?70:60,.06,'square',.04);
+    // swarm eats shields it touches
+    for(const a of g.swarm)if(a.alive)for(const s of g.shields)if(s.hp>0&&Math.abs(s.x+2-a.x)<14&&Math.abs(s.y+2-a.y)<12)s.hp=0;
+    if(bounds().b>sh.y-20){g.lives=0;sh.hit=1.2;burst(sh.x,sh.y,'#ffd23f',30);buzz(300)}
+  }
+  // enemy bombs
+  g.bombT-=dt;
+  if(g.bombT<=0){
+    const cols={};for(const a of g.swarm)if(a.alive&&(!cols[a.c]||a.y>cols[a.c].y))cols[a.c]=a;
+    const shooters=Object.values(cols);
+    // aim a little: prefer columns near the ship
+    shooters.sort((p,q)=>Math.abs(p.x-sh.x)-Math.abs(q.x-sh.x));
+    const pick=shooters[Math.random()<.3?0:Math.random()*shooters.length|0];
+    if(pick&&g.bombs.length<2+g.wave)g.bombs.push({x:pick.x,y:pick.y+10,v:150+g.wave*12,w:Math.random()*6.28});
+    g.bombT=Math.max(.35,1.5-g.wave*.1)*(.6+Math.random()*.8);
+  }
+  for(const b of g.bombs){b.y+=b.v*dt;b.w+=dt*12}
+  g.bombs=g.bombs.filter(b=>{
+    if(b.y>H)return false;
+    if(hitShield(b))return false;
+    if(sh.hit<=0&&Math.abs(b.x-sh.x)<14&&Math.abs(b.y-sh.y)<10){
+      g.lives--;sh.hit=1.3;burst(sh.x,sh.y,'#ffd23f',30);tone(120,.5,'sawtooth',.08,-90);buzz(200);g.bombs=[];return false}
+    return true});
+  // bonus orb
+  g.orbT-=dt;
+  if(!g.orb&&g.orbT<=0){const d=Math.random()<.5?1:-1;g.orb={x:d>0?-20:W+20,y:58,d};g.orbT=15+Math.random()*10}
+  if(g.orb){g.orb.x+=g.orb.d*70*dt;if(g.orb.x<-30||g.orb.x>W+30)g.orb=null}
+  if(g.float){g.float.t-=dt;g.float.y-=20*dt;if(g.float.t<=0)g.float=null}
+}
+
+// ---------- drawing (all shapes original, drawn in code) ----------
+function drawAlien(a,f){
+  x.save();x.translate(a.x,a.y);x.fillStyle=COL[a.t];x.strokeStyle=COL[a.t];x.lineWidth=2;
+  if(a.t===2){ // spinner: diamond with orbiting dots
+    x.rotate(f?.25:-.25);x.beginPath();x.moveTo(0,-10);x.lineTo(9,0);x.lineTo(0,10);x.lineTo(-9,0);x.closePath();x.fill();
+    x.fillStyle='#0b0d1a';x.beginPath();x.arc(0,0,3,0,6.28);x.fill();
+  }else if(a.t===1){ // hex drone with one eye
+    x.beginPath();for(let i=0;i<6;i++){const an=i*Math.PI/3+Math.PI/6;x.lineTo(Math.cos(an)*10,Math.sin(an)*9)}x.closePath();x.fill();
+    x.fillStyle='#0b0d1a';x.beginPath();x.arc(f?-2:2,0,3.2,0,6.28);x.fill();
+  }else{ // jelly blob with swaying tendrils
+    x.beginPath();x.arc(0,-1,9,Math.PI,0);x.lineTo(9,4);x.lineTo(-9,4);x.closePath();x.fill();
+    x.beginPath();for(let i=-6;i<=6;i+=4){x.moveTo(i,4);x.quadraticCurveTo(i+(f?3:-3),8,i,12)}x.stroke();
+    x.fillStyle='#0b0d1a';x.fillRect(-5,-3,3,3);x.fillRect(2,-3,3,3);
+  }
+  x.restore();
+}
+function drawShip(s){
+  if(s.hit>0&&((s.hit*10|0)%2))return;
+  x.save();x.translate(s.x,s.y);
+  x.fillStyle='#ffd23f';x.beginPath();x.moveTo(0,-14);x.lineTo(14,10);x.lineTo(5,6);x.lineTo(0,10);x.lineTo(-5,6);x.lineTo(-14,10);x.closePath();x.fill();
+  x.fillStyle='#ff7a3d';x.beginPath();x.moveTo(-3,10);x.lineTo(0,14+Math.random()*5);x.lineTo(3,10);x.fill();
+  x.restore();
+}
+function draw(){
+  x.setTransform(DPR*S,0,0,DPR*S,0,0);
+  x.fillStyle='#0b0d1a';x.fillRect(0,0,W,H);
+  for(const s of stars){x.fillStyle=`rgba(200,210,255,${s.s/2})`;x.fillRect(s.x,s.y%H,s.s,s.s)}
+  if(!g)return;
+  // shields
+  for(const s of g.shields)if(s.hp>0){x.fillStyle=s.hp>1?'#3ddc97':'#1d7a55';x.fillRect(s.x,s.y,4,4)}
+  for(const a of g.swarm)if(a.alive)drawAlien(a,g.frame);
+  if(g.orb){x.save();x.translate(g.orb.x,g.orb.y);x.fillStyle='#ffd23f';x.shadowColor='#ffd23f';x.shadowBlur=12;x.beginPath();x.ellipse(0,0,14,6,0,0,6.28);x.fill();x.shadowBlur=0;x.fillStyle='#ff6bd6';x.beginPath();x.arc(0,-4,5,Math.PI,0);x.fill();x.restore()}
+  x.fillStyle='#fff';for(const s of g.shots)x.fillRect(s.x-1.5,s.y-6,3,10);
+  x.strokeStyle='#ff5a5a';x.lineWidth=2;
+  for(const b of g.bombs){x.beginPath();x.moveTo(b.x,b.y-6);x.lineTo(b.x+Math.sin(b.w)*3,b.y-2);x.lineTo(b.x-Math.sin(b.w)*3,b.y+2);x.lineTo(b.x,b.y+6);x.stroke()}
+  for(const p of g.parts){x.globalAlpha=Math.max(0,p.life*1.6);x.fillStyle=p.col;x.fillRect(p.x,p.y,2.5,2.5)}x.globalAlpha=1;
+  if(g.lives>0||g.ship.hit>0)drawShip(g.ship);
+  // ground + HUD
+  x.fillStyle='#3a3f6b';x.fillRect(0,H-44,W,2);
+  x.fillStyle='#eef';x.font='600 15px ui-monospace,Menlo,monospace';x.textAlign='left';
+  x.fillText('SCORE '+g.score,10,26);x.fillText('BEST '+Math.max(best,g.score),10,44);
+  x.textAlign='center';x.fillText('WAVE '+g.wave,W/2,26);
+  for(let i=0;i<Math.max(0,g.lives);i++){x.save();x.translate(18+i*26,H-22);x.scale(.7,.7);x.fillStyle='#ffd23f';x.beginPath();x.moveTo(0,-14);x.lineTo(14,10);x.lineTo(0,4);x.lineTo(-14,10);x.closePath();x.fill();x.restore()}
+  if(g.float){x.fillStyle='#ffd23f';x.fillText(g.float.txt,g.float.x,g.float.y)}
+  if(g.banner>0&&state==='play'){x.globalAlpha=Math.min(1,g.banner);x.font='700 30px ui-monospace,Menlo,monospace';x.fillStyle='#7cf7ff';x.fillText('WAVE '+g.wave,W/2,H/2);x.globalAlpha=1}
+}
+
+function loop(t){const dt=Math.min(.05,(t-last)/1000||0);last=t;if(g)update(dt);else for(const s of stars){s.y+=s.v*dt;if(s.y>H){s.y=0}}draw();requestAnimationFrame(loop)}
+
+function show(text,btn){msg.textContent=text;go.textContent=btn;bestEl.textContent=best?'Best: '+best:'';ui.classList.remove('off');go.focus()}
+function start(){if(state==='paused'){state='play';ui.classList.add('off');return}newGame();state='play';ui.classList.add('off');tone(440,.1,'triangle',.05,300)}
+function gameOver(){state='over';firing=false;let t='Game over. Score '+g.score+', wave '+g.wave+'.';if(g.score>best){best=g.score;store.set('swarm-best',best);t+=' New best!'}show(t,'PLAY AGAIN')}
+function pause(){if(state!=='play')return;state='paused';firing=false;touchX=null;show('Paused.','RESUME')}
+
+go.onclick=start;
+document.getElementById('pause').onclick=e=>{e.stopPropagation();state==='play'?pause():state==='paused'&&start()};
+document.getElementById('mute').onclick=e=>{e.stopPropagation();muted=!muted;store.set('swarm-mute',muted?'1':'0');e.target.textContent=muted?'×':'♪'};
+document.addEventListener('visibilitychange',()=>{if(document.hidden)pause()});
+
+// touch: relative drag so your finger never covers the ship
+let dragFrom=null,shipFrom=0;
+cv.addEventListener('pointerdown',e=>{if(state!=='play')return;cv.setPointerCapture(e.pointerId);dragFrom=e.clientX/S;shipFrom=g.ship.x;touchX=g.ship.x;firing=true});
+cv.addEventListener('pointermove',e=>{if(dragFrom===null)return;touchX=shipFrom+(e.clientX/S-dragFrom)*1.4});
+const up=()=>{dragFrom=null;touchX=null;firing=false};
+cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
+addEventListener('keydown',e=>{keys[e.key]=true;if(e.key===' '&&state!=='play'&&document.activeElement!==go){e.preventDefault();start()}if(e.key==='p'||e.key==='Escape')state==='play'?pause():null;if([' ','ArrowLeft','ArrowRight'].includes(e.key))e.preventDefault()});
+addEventListener('keyup',e=>{keys[e.key]=false});
+
+resize();show(msg.textContent,'PLAY');requestAnimationFrame(loop);
+// install: a button when Chrome offers it, otherwise how-to text
+const inst=document.getElementById('inst'),how=document.getElementById('how');let deferred=null;
+const installed=matchMedia('(display-mode: fullscreen)').matches||matchMedia('(display-mode: standalone)').matches||navigator.standalone;
+if(!installed){how.hidden=false;how.textContent=/iPhone|iPad/.test(navigator.userAgent)?'To keep it as an app: tap Share, then Add to Home Screen.':'To keep it as an app: tap the ⋮ menu, then Add to Home screen (or Install app).'}
+addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferred=e;inst.hidden=false;how.hidden=true});
+inst.onclick=async()=>{if(!deferred)return;deferred.prompt();await deferred.userChoice;deferred=null;inst.hidden=true};
+addEventListener('appinstalled',()=>{inst.hidden=true;how.hidden=true});
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+})();
+</script>
+</body>
+</html>

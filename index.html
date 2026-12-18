@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Retro Arcade">
 <title>Retro Arcade</title>
-<meta name="claude:search" content="A menu screen for a small retro game collection with two games: a maze-chase arcade game and an 80s-style text adventure. Tap a card to play. Dark purple arcade look, installable on a phone home screen.">
+<meta name="claude:search" content="A menu screen for a small retro game collection with three games: a maze-chase arcade game, an 80s-style text adventure and a space shooter. Tap a card to play. Dark purple arcade look, installable on a phone home screen.">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -30,12 +30,14 @@
   .ff .art{background:radial-gradient(circle at 40% 45%,#f2ff7a 0 16%,rgba(200,255,80,.35) 30%,#0b2a17 70%)}
   .gp{background:linear-gradient(135deg,#4a3cc0,#2e2380)}
   .gp .art{background:#3e31a2;box-shadow:inset 0 0 0 5px #7c70da;font-family:"Courier New",monospace;font-weight:700;font-size:15px;color:#b8b0ff;text-align:center;line-height:1.1}
+  .sw{background:linear-gradient(135deg,#16204a,#0b0d1a)}
+  .sw .art{background:#0b0d1a;overflow:hidden}.sw .art img{width:100%;height:100%;display:block}
   .tip{max-width:440px;font-size:13px;opacity:.65;text-align:center;line-height:1.5;margin-top:10px}
 </style>
 </head>
 <body>
   <h1>Retro Arcade</h1>
-  <p class="sub">Two little games for your pocket</p>
+  <p class="sub">Three little games for your pocket</p>
   <a class="card ff" href="firefly.html">
     <div class="art"></div>
     <div><h2>Firefly Frenzy</h2><p>Maze-chase action. Gather every glow-orb, dodge the beetles, and turn the tables with a moonflower.</p></div>
@@ -44,7 +46,11 @@
     <div class="art">GULL<br>POINT<br>&gt;_</div>
     <div><h2>The Lighthouse at Gull Point</h2><p>A classic 80s-style text adventure. Type your commands, solve the puzzles, and relight the lamp before the ship hits the rocks.</p></div>
   </a>
-  <p class="tip">Install it like an app. On iPhone, tap <b>Share → Add to Home Screen</b> in Safari. On Android, tap <b>⋮ → Add to Home screen</b> (or <b>Install app</b>) in Chrome. Both games then work offline.</p>
+  <a class="card sw" href="swarm.html">
+    <div class="art"><img src="icons/swarm-192.png" alt=""></div>
+    <div><h2>SWARM</h2><p>Arcade shooter. Drag to steer, hold to fire, and hide behind the shields as the waves close in.</p></div>
+  </a>
+  <p class="tip">Install it like an app. On iPhone, tap <b>Share → Add to Home Screen</b> in Safari. On Android, tap <b>⋮ → Add to Home screen</b> (or <b>Install app</b>) in Chrome. All the games then work offline.</p>
 <script>
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')){
   navigator.serviceWorker.register('sw.js').catch(() => {});

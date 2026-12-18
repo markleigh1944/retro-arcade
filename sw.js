@@ -1,6 +1,6 @@
 // Offline support: serve cached files, refresh them in the background.
-const CACHE = 'retro-arcade-v1';
-const ASSETS = ['./', './index.html', './firefly.html', './adventure.html', './manifest.webmanifest',
+const CACHE = 'retro-arcade-v2';
+const ASSETS = ['./', './index.html', './firefly.html', './adventure.html', './swarm.html', './icons/swarm-192.png', './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting()));
