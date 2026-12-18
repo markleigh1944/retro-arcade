@@ -1,0 +1,768 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="theme-color" content="#7c70da">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Gull Point – Text Adventure</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<style>
+  *{box-sizing:border-box}
+  :root{--border:#7c70da;--screen:#3e31a2;--text:#b8b0ff;--hi:#ffffff;--warn:#ffe27a}
+  html,body{margin:0;height:100%;background:var(--border);-webkit-tap-highlight-color:transparent}
+  body{display:flex;flex-direction:column;height:100dvh;
+    padding:calc(env(safe-area-inset-top) + 10px) calc(env(safe-area-inset-right) + 10px) calc(env(safe-area-inset-bottom) + 8px) calc(env(safe-area-inset-left) + 10px);
+    font-family:"Courier New",ui-monospace,Menlo,Consolas,monospace;font-weight:700;text-transform:uppercase;color:var(--text)}
+  #screen{flex:1;min-height:0;background:var(--screen);display:flex;flex-direction:column;overflow:hidden;
+    box-shadow:inset 0 0 40px rgba(0,0,0,.35)}
+  #bar{display:flex;justify-content:space-between;align-items:center;padding:6px 10px;background:var(--text);color:var(--screen);font-size:13px;letter-spacing:.04em}
+  #bar a{color:var(--screen);text-decoration:none;font-size:15px}
+  #out{flex:1;overflow-y:auto;padding:10px 12px 4px;font-size:15px;line-height:1.38;white-space:pre-wrap;word-wrap:break-word;
+    -webkit-overflow-scrolling:touch}
+  #out .cmd{color:var(--hi)}
+  #out .room{color:var(--hi);text-decoration:underline}
+  #out .warn{color:var(--warn)}
+  #out .end{color:var(--hi);display:block;text-align:center}
+  #line{display:flex;align-items:center;padding:6px 12px 10px;font-size:16px;color:var(--hi)}
+  #line span{margin-right:6px}
+  #cmd{flex:1;min-width:0;background:transparent;border:none;outline:none;color:var(--hi);font:inherit;font-size:16px;
+    text-transform:uppercase;caret-color:transparent;padding:0}
+  #cursor{display:inline-block;width:.62em;height:1.1em;background:var(--text);animation:blink 1s steps(1) infinite;margin-left:-2px}
+  @keyframes blink{50%{opacity:0}}
+  #keys{display:grid;grid-template-columns:repeat(6,1fr);gap:5px;padding-top:8px}
+  #keys button{font:inherit;font-size:13px;padding:10px 0;border:none;background:var(--screen);color:var(--hi);
+    box-shadow:inset 0 0 0 2px rgba(255,255,255,.12);cursor:pointer;text-transform:uppercase}
+  #keys button:active{background:var(--hi);color:var(--screen)}
+</style>
+</head>
+<body>
+<div id="screen">
+  <div id="bar"><a href="index.html" aria-label="Back to menu">◀ MENU</a><span id="status">GULL POINT</span></div>
+  <div id="out" aria-live="polite"></div>
+  <form id="line" autocomplete="off"><span>&gt;</span><input id="cmd" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="go" aria-label="Command"><i id="cursor"></i></form>
+</div>
+<div id="keys">
+  <button data-c="north">N</button><button data-c="south">S</button><button data-c="east">E</button>
+  <button data-c="west">W</button><button data-c="up">UP</button><button data-c="down">DOWN</button>
+  <button data-c="look">LOOK</button><button data-c="inventory">INV</button><button data-t="take ">TAKE</button>
+  <button data-t="examine ">EXAM</button><button data-t="use ">USE</button><button data-c="hint">HINT</button>
+</div>
+<script>
+(() => {
+'use strict';
+const $ = id => document.getElementById(id);
+const out = $('out'), cmdEl = $('cmd');
+
+// ================= WORLD =================
+const OUTDOORS = new Set(['path','steps','edge','ledge','beach','gallery']);
+const DIRW = {n:'n',north:'n',s:'s',south:'s',e:'e',east:'e',w:'w',west:'w',u:'u',up:'u',upstairs:'u',upward:'u',
+  d:'d',down:'d',downstairs:'d',downward:'d',in:'in',inside:'in',enter:'in',out:'out',outside:'out',exit:'out',leave:'out'};
+const DIRNAME = {n:'north',s:'south',e:'east',w:'west',u:'up',d:'down',in:'in',out:'out'};
+
+const ROOMS = {
+  path: {name:'Cliff Path',
+    desc: () => `You stand on a windswept cliff path. Rain lashes sideways off the sea. To the north the dark tower of the Gull Point lighthouse rises against the storm, and its great lamp is OUT. A keeper's cottage huddles to the east. The path runs west to the cliff edge, and slippery steps lead south down to a beach.`,
+    exits: {n:'steps', e:'cottage', w:'edge', s:'beach', d:'beach', in:'cottage'}},
+  steps: {name:'Lighthouse Door',
+    desc: () => `Worn stone steps end at the lighthouse's iron-bound door. ` + (G.flags.doorOpen ? `The door stands open. Darkness waits inside.` : `The door is shut fast, with a big brass lock.`) + ` The cliff path is back south.`,
+    exits: {s:'path', n:'@door', in:'@door'}},
+  cottage: {name:"Keeper's Cottage",
+    desc: () => `The keeper's cottage is cold and smells of pipe smoke. Embers still glow in the fireplace. A wooden table stands in the middle of the room. Its single drawer is ${G.items.drawer.open ? 'open' : 'closed'}. A back door leads south to a shed and the front door is west.`,
+    exits: {w:'path', out:'path', s:'shed'}},
+  shed: {name:'Garden Shed',
+    desc: () => `A cramped shed full of fishing nets, cork floats and the smell of tar. The cottage is back north.`,
+    exits: {n:'cottage', out:'cottage'}},
+  edge: {name:'Cliff Edge',
+    desc: () => `The path ends at a crumbling cliff edge. The wind here could knock you flat. An iron mooring post is driven into the rock. Far below, on a narrow ledge, you can make out a big untidy gull's nest.` +
+      (G.flags.ropeTied ? ` Your rope is tied to the post and dangles down to the ledge.` : ``) + ` The path leads back east.`,
+    exits: {e:'path', d:'@ledge'}},
+  ledge: {name:'Gull Ledge',
+    desc: () => `You cling to a narrow ledge halfway down the cliff. Waves explode on the rocks below. A gull's nest of sticks, rope scraps and rubbish is wedged into a crack. Your rope leads back up.`,
+    exits: {u:'edge'}},
+  beach: {name:'Pebble Beach',
+    desc: () => `A pebble beach, pounded by surf. Wreckage from some old storm is scattered about. ` +
+      (G.items.crate.open ? `A wooden crate lies smashed open.` : `A sturdy wooden crate, nailed shut, has washed up here.`) +
+      ` A small rowboat lies upturned above the tideline. The steps climb north, and to the east a cave mouth gapes in the cliff.`,
+    exits: {n:'path', u:'path', e:'cave', in:'cave'}},
+  cave: {name:"Smugglers' Cave",
+    desc: () => lit() ? `Your lantern throws wobbling shadows around a smugglers' cave. Water drips from the roof. A rusty drum with a brass tap stands against the wall, and someone has painted LAMP OIL on its side. Daylight... well, storm-light... is back west.`
+                      : `It is pitch black. You hear water dripping and the sea booming behind you. You can't see a thing without a light. The way out is west.`,
+    exits: {w:'beach', out:'beach'}},
+  base: {name:'Lighthouse Ground Floor',
+    desc: () => `The ground floor of the lighthouse. Your wet footprints mark the dusty floor. An iron spiral staircase corkscrews up into the gloom. The door out is south.`,
+    exits: {s:'steps', out:'steps', u:'store'}},
+  store: {name:'Store Room',
+    desc: () => `A round store room halfway up the tower. Dusty shelves hold coils of cord, brass polish and spare panes of glass. The spiral stair goes on up and down.`,
+    exits: {u:'lamp', d:'base'}},
+  lamp: {name:'Lamp Room',
+    desc: () => {
+      const L = G.items.lamp;
+      let s = `The lamp room at the top of the tower. The great lamp sits inside its cage of glass lenses, ` + (L.lit ? `BLAZING with light!` : `cold and dead.`);
+      if (!L.lit) s += ` Its oil reservoir is ${L.oiled ? 'full' : 'bone dry'} and ` + (L.wick ? `a fresh wick is fitted.` : `the old wick has burned away to nothing.`);
+      s += ` A small door opens east onto the outside gallery, and the stairs lead down.`;
+      if (!G.flags.ghostGone) s += `\nThe faint shape of an old keeper in an oilskin coat stands by the lamp, watching you.`;
+      return s;
+    },
+    exits: {d:'store', e:'gallery', out:'gallery'}},
+  gallery: {name:'Gallery',
+    desc: () => `You edge along the iron gallery that rings the top of the tower. The storm screams around you. Out at sea, ${shipText()} The lamp room is back west.`,
+    exits: {w:'lamp', in:'lamp'}},
+};
+
+// Items: id → static definition. Dynamic state lives in G.items[id].
+const ITEMS = {
+  notebook:{name:"keeper's notebook", words:['notebook','book','log','logbook','diary','notes'], loc:'cottage',
+    desc:`A battered notebook in a careful old hand. You could READ it.`},
+  table:{name:'table', words:['table'], loc:'cottage', fixed:true, hide:true, desc:`A scrubbed pine table with a single drawer.`},
+  drawer:{name:'drawer', words:['drawer'], loc:'cottage', fixed:true, hide:true, open:false,
+    desc:() => G.items.drawer.open ? `The drawer is open.` : `A small table drawer. It is closed.`},
+  matches:{name:'box of matches', words:['matches','match','matchbox','box'], loc:'drawer', count:4,
+    desc:() => `A box of storm matches. ${G.items.matches.count} left.`},
+  lantern:{name:'storm lantern', words:['lantern'], alias:['lamp','light'], loc:'cottage', lit:false,
+    desc:() => G.items.lantern.lit ? `A brass storm lantern, burning steadily.` : `A brass storm lantern, built to stay lit in a gale. It isn't lit.`},
+  fireplace:{name:'fireplace', words:['fireplace','fire','embers','hearth'], loc:'cottage', fixed:true, hide:true,
+    desc:`A few embers still glow red in the grate.`},
+  crowbar:{name:'crowbar', words:['crowbar','bar','jemmy'], loc:'shed', desc:`A heavy iron crowbar, good for prying things open.`},
+  rope:{name:'coil of rope', words:['rope','coil'], loc:'shed',
+    desc:() => G.flags.ropeTied ? `The rope is tied firmly to the mooring post.` : `Thirty feet of stout hemp rope.`},
+  nets:{name:'nets', words:['nets','net','floats','tar'], loc:'shed', fixed:true, hide:true, desc:`Tangled nets. Nothing useful in them.`},
+  post:{name:'mooring post', words:['post','mooring'], loc:'edge', fixed:true, hide:true,
+    desc:() => G.flags.ropeTied ? `The rope is tied tight around the post.` : `A thick iron post, rusted but rock-solid. Good for tying something to.`},
+  nest:{name:"gull's nest", words:['nest','sticks'], loc:'ledge', fixed:true, hide:true, open:false,
+    desc:() => G.items.nest.open ? `A mess of sticks and rubbish.` : `Gulls collect all sorts of shiny rubbish. Something glints among the sticks.`},
+  key:{name:'brass key', words:['key'], loc:'nest', desc:`A heavy brass key. A label reads TOWER.`},
+  crate:{name:'crate', words:['crate','wreckage'], loc:'beach', fixed:true, hide:true, open:false,
+    desc:() => G.items.crate.open ? `The crate is smashed open.` : `A stout crate stencilled TRINITY LIGHTHOUSE SUPPLY. The lid is nailed down tight.`},
+  wick:{name:'lamp wick', words:['wick','wicks'], loc:'crate', desc:`A fresh woven lamp wick, still wrapped in waxed paper.`},
+  boat:{name:'rowboat', words:['boat','rowboat','dinghy'], loc:'beach', fixed:true, hide:true,
+    desc:`A small wooden rowboat, its oars tucked beneath. In this sea it would last about a minute.`},
+  drum:{name:'oil drum', words:['drum','tap','barrel'], alias:['oil'], loc:'cave', fixed:true, hide:true,
+    desc:`A rusty drum marked LAMP OIL with a brass tap at the bottom. It sloshes when you knock on it.`},
+  can:{name:'oil can', words:['can','oilcan'], alias:['oil'], loc:'store', full:false,
+    desc:() => G.items.can.full ? `A long-spouted oil can, full of lamp oil.` : `A long-spouted oil can. It's empty.`},
+  shelves:{name:'shelves', words:['shelves','shelf','polish','glass','cord'], loc:'store', fixed:true, hide:true,
+    desc:`Polish, cord, glass. Nothing you need.`},
+  door:{name:'door', words:['door','lock'], loc:'steps', fixed:true, hide:true,
+    desc:() => G.flags.doorOpen ? `The heavy door stands open.` : `An iron-bound oak door with a big brass lock.`},
+  stairs:{name:'stairs', words:['stairs','staircase','stair','steps'], locs:['base','store','lamp','path','steps','beach'], fixed:true, hide:true,
+    desc:`Well-worn steps.`},
+  lamp:{name:'great lamp', words:['lamp','lens','lenses','reservoir','light','beacon'], loc:'lamp', fixed:true, hide:true, oiled:false, wick:false, lit:false,
+    desc:() => ROOMS.lamp.desc().split('\n')[0]},
+  ghost:{name:'old keeper', words:['ghost','keeper','figure','man','tom','spirit'], loc:'lamp', fixed:true, hide:true,
+    desc:`A see-through old man with a white beard and a pipe. He nods at you and points at the dead lamp.`},
+  ship:{name:'ship', words:['ship','boat','vessel','lights'], locs:['gallery','edge'], fixed:true, hide:true, desc:() => shipText()},
+  sea:{name:'sea', words:['sea','storm','waves','rain','rocks','surf'], locs:['path','edge','ledge','beach','gallery','steps'], fixed:true, hide:true,
+    desc:`Black water, white foam, and rocks like broken teeth.`},
+};
+
+const SHIP_TURN = 170;
+let G, undoSnap = null;
+
+function freshState(){
+  const items = {};
+  for (const [id, d] of Object.entries(ITEMS)){
+    items[id] = {loc: d.loc || null};
+    for (const k of ['open','count','lit','full','oiled','wick']) if (k in d) items[id][k] = d[k];
+  }
+  return {room:'path', turns:0, score:0, items, flags:{}, scored:{}, visited:{}, over:null};
+}
+
+// ================= HELPERS =================
+function lit(){
+  if (G.room !== 'cave') return true;
+  const L = G.items.lantern;
+  return L.lit && (L.loc === 'inv' || L.loc === 'cave');
+}
+function shipText(){
+  const left = SHIP_TURN - G.turns;
+  if (G.items.lamp.lit) return `the ship has seen your light and is turning safely away from the rocks.`;
+  if (left > 120) return `the lights of a ship blink far away, heading this way.`;
+  if (left > 70) return `a ship's lights are pitching through the waves, closer now.`;
+  if (left > 30) return `a ship is bearing down on the rocks of Gull Point. You can see its masts!`;
+  return `the ship is almost on the rocks! You can hear its crew shouting!`;
+}
+function has(id){ return G.items[id].loc === 'inv'; }
+function containerOpen(id){ return G.items[id].open; }
+function inScope(id){
+  const st = G.items[id], d = ITEMS[id];
+  if (st.loc === 'inv') return true;
+  if (G.room === 'cave' && !lit()) return false;
+  if (d.locs) return d.locs.includes(G.room);
+  if (st.loc === G.room) return true;
+  if (st.loc && ITEMS[st.loc] && containerOpen(st.loc) && inScope(st.loc)) return true;
+  return false;
+}
+function desc(id){ const d = ITEMS[id].desc; return typeof d === 'function' ? d() : d; }
+function award(key, pts){ if (!G.scored[key]){ G.scored[key] = true; G.score += pts; } }
+function resolve(words){
+  if (!words.length) return null;
+  let best = null, bestScore = 0, ambiguous = false;
+  for (const id of Object.keys(ITEMS)){
+    if (!inScope(id)) continue;
+    const d = ITEMS[id];
+    let sc = 0;
+    for (const w of words){
+      if (d.words.includes(w)) sc += 2;
+      else if (d.alias && d.alias.includes(w)) sc += 1;
+    }
+    if (sc > bestScore){ best = id; bestScore = sc; ambiguous = false; }
+    else if (sc && sc === bestScore) ambiguous = true;
+  }
+  return best;
+}
+
+// ================= OUTPUT =================
+let queue = [], typing = false;
+function esc(s){ return s.replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])); }
+function say(text, cls){ queue.push({text: String(text), cls}); if (!typing) pump(); }
+function pump(){
+  const job = queue.shift();
+  if (!job){ typing = false; return; }
+  typing = true;
+  const span = document.createElement('span');
+  if (job.cls) span.className = job.cls;
+  out.appendChild(span);
+  const full = job.text + '\n';
+  let i = 0;
+  const step = () => {
+    if (skipAll){ span.textContent = full; scroll(); return pump(); }
+    i = Math.min(full.length, i + 3);
+    span.textContent = full.slice(0, i); scroll();
+    if (i < full.length) setTimeout(step, 8); else pump();
+  };
+  step();
+}
+let skipAll = false;
+function flush(){ skipAll = true; setTimeout(() => { if (!typing) skipAll = false; }, 0); }
+function scroll(){ out.scrollTop = out.scrollHeight; }
+function status(){
+  $('status').textContent = G.over ? 'GAME OVER' : `SCORE ${G.score}/100  MOVES ${G.turns}`;
+}
+
+// ================= ROOMS =================
+function look(){
+  const r = ROOMS[G.room];
+  say(r.name, 'room');
+  say(r.desc());
+  if (lit()){
+    const vis = Object.keys(ITEMS).filter(id => !ITEMS[id].hide && G.items[id].loc !== 'inv' && inScope(id));
+    if (vis.length) say('You can see: ' + vis.map(id => 'a ' + ITEMS[id].name).join(', ') + '.');
+  }
+  const ex = Object.keys(r.exits).filter(k => !['in','out'].includes(k)).map(k => DIRNAME[k]);
+  if (ex.length) say('Exits: ' + ex.join(', ') + '.');
+}
+function move(dir){
+  const r = ROOMS[G.room];
+  let to = r.exits[dir];
+  if (!to) return say(`You can't go that way.`);
+  if (to === '@door'){
+    if (!G.flags.doorOpen){
+      if (has('key')) { unlockDoor(); } else return say(`The door is locked tight. There's a big brass lock.`);
+    }
+    to = 'base';
+  }
+  if (to === '@ledge'){
+    if (!G.flags.ropeTied) return say(`It's a sheer drop to the ledge, with nothing to hold onto. You'd need a rope tied to something.`);
+    say(`You grip the rope and lower yourself hand over hand down the cliff face, the wind tugging at you...`);
+    to = 'ledge';
+  }
+  if (G.room === 'cave' && !lit() && dir !== 'w' && dir !== 'out') return say(`You stumble about in the dark and bark your shin. Better go back.`);
+  G.room = to;
+  const first = !G.visited[to]; G.visited[to] = true;
+  if (to === 'ledge') award('ledge', 5);
+  look();
+  if (to === 'lamp' && first && !G.flags.ghostGone)
+    say(`The old keeper's ghost speaks in a voice like wind in the rigging: "Thank heaven ye've come! My light's gone out and there's a ship out there. TALK to me if ye need a hand."`, 'warn');
+}
+function unlockDoor(){
+  G.flags.doorOpen = true; award('door', 10);
+  say(`You turn the brass key in the lock. With a groan, the door swings open.`);
+}
+
+// ================= ACTIONS =================
+const DEATH = 'death';
+function end(kind, text){
+  G.over = kind;
+  say(text, kind === 'win' ? '' : 'warn');
+  if (kind === 'win'){
+    say(`*** YOU HAVE WON ***`, 'end');
+    say(`You scored ${G.score} out of 100 in ${G.turns} moves.`, 'end');
+    say(`Type RESTART to play again.`, 'end');
+  } else {
+    say(kind === 'lose' ? `*** THE SHIP IS LOST ***` : `*** YOU HAVE DIED ***`, 'end');
+    say(`Type UNDO to take back that move, or RESTART.`, 'end');
+  }
+}
+
+function doTake(id, raw){
+  if (!id) return say(raw ? `You don't see any ${raw} here.` : `Take what?`);
+  const d = ITEMS[id], st = G.items[id];
+  if (st.loc === 'inv') return say(`You already have it.`);
+  if (id === 'ghost') return say(`Your hands pass straight through him. He looks offended.`);
+  if (d.fixed) return say(`That's not something you can carry.`);
+  if (id === 'rope' && G.flags.ropeTied){ G.flags.ropeTied = false; say(`You untie the rope from the post and coil it up.`); }
+  if (G.room === 'ledge' && id === 'rope') return say(`Not while you're hanging off it!`);
+  st.loc = 'inv';
+  if (id === 'key'){
+    award('key', 10);
+    return say(`You snatch the brass key from the nest. SKRAAAK! An outraged gull dive-bombs your head, but you've got it!`);
+  }
+  if (id === 'matches') award('matches', 0);
+  say(`Taken.`);
+}
+function doDrop(id, raw){
+  if (!id || !has(id)) return say(raw ? `You aren't carrying any ${raw}.` : `Drop what?`);
+  if (G.room === 'ledge' || G.room === 'gallery'){
+    if (['key','wick','can','matches','lantern'].includes(id)) return say(`Up here? It would fall straight into the sea. Better not.`);
+  }
+  G.items[id].loc = G.room; say(`Dropped.`);
+}
+function doInventory(){
+  const inv = Object.keys(ITEMS).filter(id => G.items[id].loc === 'inv');
+  if (!inv.length) return say(`You are empty-handed.`);
+  say(`You are carrying:\n` + inv.map(id => '  ' + ITEMS[id].name + (id === 'lantern' && G.items.lantern.lit ? ' (lit)' : '') + (id === 'can' && G.items.can.full ? ' (full)' : '')).join('\n'));
+}
+function doExamine(id, raw){
+  if (!raw) return look();
+  if (!id){
+    if (G.room === 'cave' && !lit()) return say(`It's too dark to see.`);
+    return say(`You don't see any ${raw} here.`);
+  }
+  if (id === 'nest') return doSearch(id);
+  say(desc(id));
+  if (id === 'drawer' && G.items.drawer.open && G.items.matches.loc === 'drawer') say(`Inside is a box of matches.`);
+}
+function doSearch(id, raw){
+  if (!id) return say(raw ? `You don't see any ${raw} here.` : `You search around but find nothing new.`);
+  if (id === 'nest'){
+    G.items.nest.open = true;
+    if (G.items.key.loc === 'nest') return say(`You poke through the sticks, fishing line and bottle tops... and there's a BRASS KEY!`);
+    return say(`Just sticks and rubbish now.`);
+  }
+  if (id === 'boat') return say(`You heave the boat over. A crab scuttles away, offended. Nothing else.`);
+  if (id === 'crate' && !G.items.crate.open) return say(`It's nailed shut. You'd need something to pry it open.`);
+  if (id === 'drawer' && !G.items.drawer.open) return doOpen('drawer');
+  if (id === 'fireplace') return say(`Just warm ashes and embers.`);
+  say(desc(id));
+}
+function doRead(id, raw){
+  if (!id) return say(raw ? `You don't see any ${raw} here.` : `Read what?`);
+  if (id === 'notebook'){
+    return say(`The last entries read:\n"Lamp oil running low. Must fetch more from the old smugglers' drum in the beach cave. Mind, it's black as pitch in there. Take the lantern."\n"Those blasted gulls stole my spare tower key again. Saw it glinting in their nest below the cliff edge."\n"Supply ship dropped a crate of new wicks on the beach, nailed shut as always. Need the crowbar from the shed."`);
+  }
+  if (id === 'crate') return say(`TRINITY LIGHTHOUSE SUPPLY - WICKS - THIS WAY UP.`);
+  if (id === 'drum') return say(`LAMP OIL. Painted in big white letters.`);
+  if (id === 'key') return say(`The label says TOWER.`);
+  say(`There's nothing written on it.`);
+}
+function doOpen(id, raw, tool){
+  if (!id) return say(raw ? `You don't see any ${raw} here.` : `Open what?`);
+  if (id === 'drawer'){
+    if (G.items.drawer.open) return say(`It's already open.`);
+    G.items.drawer.open = true;
+    return say(G.items.matches.loc === 'drawer' ? `You slide the drawer open. Inside is a box of matches.` : `You open the drawer. It's empty.`);
+  }
+  if (id === 'crate'){
+    if (G.items.crate.open) return say(`It's already open.`);
+    if (!has('crowbar')) return say(`The lid is nailed down tight. Your fingers won't do it. You need some kind of lever.`);
+    G.items.crate.open = true; award('crate', 10);
+    return say(`You jam the crowbar under the lid and heave. CRRACK! The lid flies off. Packed in straw inside is a new lamp wick.`);
+  }
+  if (id === 'door'){
+    if (G.flags.doorOpen) return say(`It's already open.`);
+    if (has('key')) return unlockDoor();
+    return say(`It's locked.`);
+  }
+  if (id === 'nest') return doSearch('nest');
+  if (id === 'can') return say(`The can has a screw cap, but there's no need to fiddle with it. Just fill it or pour it.`);
+  say(`You can't open that.`);
+}
+function doUnlock(id, raw){
+  if (!id && !raw && G.room === 'steps') id = 'door';
+  if (id !== 'door') return say(`There's nothing here to unlock.`);
+  if (G.flags.doorOpen) return say(`It's already unlocked.`);
+  if (!has('key')) return say(`You don't have a key that fits.`);
+  unlockDoor();
+}
+function useMatch(){
+  const m = G.items.matches;
+  if (!has('matches')) return false;
+  m.count--;
+  if (m.count <= 0){ m.loc = null; say(`(That was your last match.)`); }
+  return true;
+}
+function doLight(id, raw, tool){
+  if (!id){
+    if (has('lantern') && !G.items.lantern.lit) id = 'lantern';
+    else if (G.room === 'lamp') id = 'lamp';
+    else if (has('matches')) id = 'matches';
+    else return say(raw ? `You don't see any ${raw} here.` : `Light what?`);
+  }
+  if (id === 'matches'){
+    if (!has('matches')) return say(`You don't have any matches.`);
+    useMatch();
+    return say(OUTDOORS.has(G.room) ? `The wind snuffs the match out instantly. What a waste.` : `The match flares and burns down to your fingers. Ow. Maybe light something WITH it next time.`);
+  }
+  if (id === 'lantern'){
+    const L = G.items.lantern;
+    if (L.lit) return say(`It's already lit.`);
+    if (!inScope('lantern')) return say(`You don't have the lantern.`);
+    if (G.room === 'cottage' && (tool === 'fireplace' || !has('matches'))){
+      L.lit = true; award('lantern', 5);
+      return say(`You hold a twist of paper to the embers, then touch it to the wick. The lantern glows warm and bright.`);
+    }
+    if (!has('matches')) return say(`You've nothing to light it with.`);
+    useMatch();
+    if (OUTDOORS.has(G.room)) return say(`You strike a match, but the wind blows it out before it reaches the wick. Try somewhere sheltered.`);
+    L.lit = true; award('lantern', 5);
+    return say(`You strike a match and light the lantern. It glows warm and steady. Nothing short of a hurricane will blow it out.`);
+  }
+  if (id === 'lamp'){
+    const L = G.items.lamp;
+    if (L.lit) return say(`It's already blazing!`);
+    if (!L.oiled && !L.wick) return say(`There's no oil and no wick. It won't light like that.`);
+    if (!L.oiled) return say(`The wick is in, but the reservoir is dry. It needs oil.`);
+    if (!L.wick) return say(`There's oil, but no wick to burn.`);
+    const viaLantern = G.items.lantern.lit && has('lantern');
+    if (!viaLantern && !has('matches')) return say(`You need something to light it with.`);
+    if (!viaLantern) useMatch();
+    L.lit = true; award('lamp', 30);
+    G.flags.ghostGone = true;
+    status();
+    return end('win',
+      (viaLantern ? `You open the lantern and touch its flame to the new wick.` : `You strike a match and touch it to the new wick.`) +
+      ` A blue flame creeps along it... then the oil catches with a WHUMP! The great lenses begin to turn and a dazzling beam sweeps out across the storm.\n\nFar out at sea, a ship's horn booms twice. Its lights swing hard about and turn away from the rocks of Gull Point to safety.\n\nBeside you, the old keeper smiles, touches his cap... and fades away like mist. "Good work, keeper," whispers the wind.`);
+  }
+  if (id === 'fireplace') return say(`It's already smouldering.`);
+  say(`You can't light that.`);
+}
+function doFill(id, raw, target){
+  // "fill can", "fill can with oil", "fill lamp", "use can on drum"
+  if (id === 'lamp' || (id === 'can' && target === 'lamp')) return doPour('can', 'lamp');
+  if (id === 'drum' && target === 'can') id = 'can';
+  if (id !== 'can' && !(id === 'drum' && has('can'))) return say(id ? `You can't fill that.` : `Fill what?`);
+  if (!has('can')) return say(`You don't have anything to fill.`);
+  const C = G.items.can;
+  if (C.full) return say(`The can is already full.`);
+  if (G.room !== 'cave') return say(`There's no oil here to fill it with.`);
+  if (!lit()) return say(`You fumble in the dark but can't find anything. You need light.`);
+  C.full = true; award('oil', 10);
+  say(`You hold the can under the brass tap and turn it. Thick golden oil glugs in until the can is full.`);
+}
+function doPour(id, target){
+  if (id === 'drum') return say(`It's far too heavy to lift.`);
+  if (id !== 'can') return say(`Pour what?`);
+  if (!has('can')) return say(`You don't have the oil can.`);
+  const C = G.items.can;
+  if (!C.full) return say(`The can is empty.`);
+  if (G.room !== 'lamp' || (target && target !== 'lamp')){
+    if (G.room === 'lamp' || !target) { if (G.room !== 'lamp') return say(`Pouring good lamp oil on the ground? The old keeper would have a fit.`); }
+    else return say(`That wouldn't help anything.`);
+  }
+  if (G.items.lamp.oiled) return say(`The lamp is already full of oil.`);
+  C.full = false; G.items.lamp.oiled = true; award('pour', 10);
+  say(`You fill the great lamp's reservoir to the brim. The ghost nods approvingly.`);
+}
+function doFit(id, target){
+  if (id !== 'wick') return null;
+  if (!has('wick')) return say(`You don't have a wick.`);
+  if (G.room !== 'lamp') return say(`There's nothing here to fit a wick into.`);
+  G.items.wick.loc = null; G.items.lamp.wick = true; award('wick', 10);
+  say(`You unwrap the new wick and thread it into the lamp's burner. A perfect fit.`);
+}
+function doTie(id, target){
+  if (id !== 'rope') return say(id ? `You can't tie that.` : `Tie what?`);
+  if (G.flags.ropeTied) return say(`It's already tied to the post.`);
+  if (!has('rope')) return say(`You don't have the rope.`);
+  if (G.room !== 'edge') return say(`There's nothing here worth tying it to.`);
+  G.items.rope.loc = 'edge'; G.flags.ropeTied = true;
+  say(`You loop the rope around the iron post and tie a good knot. You throw the other end over the edge and it tumbles down to the ledge.`);
+}
+function doClimb(id, dirWord){
+  if (dirWord) return move(dirWord);
+  if (id === 'rope'){ if (G.room === 'edge') return move('d'); if (G.room === 'ledge') return move('u'); }
+  if (id === 'stairs'){ if (ROOMS[G.room].exits.u) return move('u'); if (ROOMS[G.room].exits.d) return move('d'); }
+  if (G.room === 'edge') return move('d');
+  if (G.room === 'ledge') return move('u');
+  if (G.room === 'gallery') return say(`Climb the railing in this wind? Absolutely not.`);
+  say(`There's nothing to climb here.`);
+}
+function doJump(){
+  if (['edge','ledge','gallery'].includes(G.room))
+    return end(DEATH, `You leap out into the howling dark. For a wild moment you fly... and then the sea and the rocks of Gull Point rush up to meet you.`);
+  say(`You jump on the spot. You feel slightly warmer.`);
+}
+function doTalk(id){
+  if (G.room !== 'lamp' || G.flags.ghostGone) return say(id ? `There's no answer.` : `You talk to yourself for a bit. It's not much help.`);
+  say(`The old keeper says: "${hintText(true)}"`, 'warn');
+}
+function hintText(ghost){
+  const L = G.items.lamp, I = G.items;
+  const g = (a, b) => ghost ? a : b;
+  if (!G.flags.doorOpen && !has('key')){
+    if (!G.flags.ropeTied) return g(`Me spare key? The gulls stole it, the thieves. Their nest's on the ledge below the cliff edge. There's rope in my shed. Tie it to the post.`,
+                                    `The lighthouse key is in the gulls' nest on the ledge below the cliff edge (west of the path). Get the rope from the shed and TIE ROPE TO POST at the edge, then go DOWN.`);
+    return g(`Down that rope, and SEARCH the nest.`, `Climb DOWN the rope from the cliff edge and SEARCH NEST.`);
+  }
+  if (!G.flags.doorOpen) return g(`Ye've got the key. Unlock the door!`, `Go to the lighthouse door (north of the path) and UNLOCK DOOR.`);
+  if (!L.wick && !has('wick')){
+    if (!has('crowbar')) return g(`The old wick's burnt away. There's a crate of new ones on the beach, nailed shut. My crowbar's in the shed.`,
+                                  `There's a new wick in the crate on the beach. Get the crowbar from the shed (south of the cottage) and OPEN CRATE.`);
+    return g(`Pry open that crate on the beach with the crowbar.`, `Go to the beach and OPEN CRATE (you have the crowbar).`);
+  }
+  if (!L.oiled && !I.can.full){
+    if (!has('can')) return g(`The oil can's in the store room, just below.`, `The oil can is in the lighthouse store room. TAKE CAN.`);
+    if (!I.lantern.lit) return g(`The oil drum's in the smugglers' cave on the beach, and it's black as pitch. Light my lantern first. There's matches in the table drawer at the cottage.`,
+                                 `The oil is in the dark cave east of the beach. Take the lantern and matches from the cottage (OPEN DRAWER), then LIGHT LANTERN indoors.`);
+    return g(`Take the can to the drum in the cave and fill her up.`, `Go to the cave east of the beach and FILL CAN.`);
+  }
+  if (!L.oiled) return g(`Bring that oil up here and pour it in the lamp.`, `Bring the full can to the lamp room and POUR OIL IN LAMP.`);
+  if (!L.wick) return g(`Now fit the new wick.`, `In the lamp room, FIT WICK.`);
+  return g(`Now light her up! Quick, before that ship's on the rocks!`, `In the lamp room, LIGHT LAMP (with the matches or your lit lantern).`);
+}
+function doUse(id, raw, target, traw){
+  if (!id) return say(raw ? `You don't see any ${raw} here.` : `Use what?`);
+  const pair = (a, b) => (id === a && target === b) || (id === b && target === a);
+  if (pair('crowbar','crate')) return doOpen('crate');
+  if (pair('key','door') || (id === 'key' && G.room === 'steps')) return doUnlock('door');
+  if (pair('rope','post') || (id === 'rope' && G.room === 'edge')) return doTie('rope', 'post');
+  if (id === 'rope') return doClimb('rope');
+  if (pair('can','drum') || (id === 'can' && G.room === 'cave')) return doFill('can');
+  if (pair('can','lamp') || (id === 'can' && G.room === 'lamp')) return doPour('can', 'lamp');
+  if (pair('wick','lamp') || (id === 'wick')) return doFit('wick', 'lamp');
+  if (id === 'matches') return doLight(target || null, traw);
+  if (id === 'lantern' && (target === 'lamp' || G.room === 'lamp')) return doLight('lamp');
+  if (id === 'lantern') return doLight('lantern');
+  if (id === 'crowbar') return say(`Use the crowbar on what?`);
+  if (id === 'notebook') return doRead('notebook');
+  if (id === 'boat') return doBoat();
+  say(`Nothing happens.`);
+}
+function doBoat(){
+  if (G.room !== 'beach') return say(`There's no boat here.`);
+  return end(DEATH, `You flip the rowboat, drag it into the surf and start rowing for the ship. The first wave lifts you like a toy. The second one turns you over. Brave, but the sea of Gull Point does not forgive.`);
+}
+
+// ================= PARSER =================
+const STOP = new Set(['the','a','an','some','my','please','of','then']);
+const PREPS = new Set(['with','on','in','into','to','onto','under','from','at','using','inside','around','over','through']);
+const VERBS = {
+  look:'look', l:'look', examine:'examine', x:'examine', inspect:'examine', check:'examine', describe:'examine', study:'examine',
+  take:'take', get:'take', grab:'take', collect:'take', steal:'take', snatch:'take', carry:'take',
+  drop:'drop', discard:'drop', leave:'drop', throw:'drop',
+  inventory:'inv', inv:'inv', i:'inv', items:'inv',
+  open:'open', pry:'open', prise:'open', prize:'open', force:'open', break:'open', smash:'open', lever:'open',
+  close:'close', shut:'close',
+  unlock:'unlock', read:'read',
+  light:'light', ignite:'light', burn:'light', strike:'light', kindle:'light',
+  fill:'fill', refill:'fill', pour:'pour', empty:'pour',
+  fit:'fit', insert:'fit', install:'fit', replace:'fit', attach:'tie', tie:'tie', fasten:'tie', knot:'tie',
+  put:'put', place:'put',
+  climb:'climb', descend:'climb', ascend:'climb', abseil:'climb',
+  jump:'jump', leap:'jump', dive:'jump',
+  talk:'talk', speak:'talk', ask:'talk', chat:'talk', hello:'talk', hi:'talk', greet:'talk',
+  search:'search', rummage:'search',
+  use:'use', row:'row', launch:'row', sail:'row', push:'push', move:'push', turn:'push', flip:'push', lift:'push',
+  wait:'wait', z:'wait', sleep:'wait', rest:'wait',
+  help:'help', hint:'hint', hints:'hint', clue:'hint', score:'score',
+  undo:'undo', restart:'restart', reset:'restart', newgame:'restart', save:'save', load:'restore', restore:'restore',
+  go:'go', walk:'go', run:'go', head:'go', travel:'go', swim:'swim', drink:'drink', eat:'eat', kick:'kick', shout:'shout', yell:'shout',
+  quit:'quit', q:'quit', xyzzy:'magic', plugh:'magic', abracadabra:'magic', pray:'pray', dance:'dance', sing:'dance',
+};
+function parse(input){
+  let words = input.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(w => w && !STOP.has(w));
+  if (!words.length) return null;
+  // two-word verb fixes
+  if (words[0] === 'pick' && words[1] === 'up') words.splice(0, 2, 'take');
+  else if (words[0] === 'pick') words[0] = 'take';
+  if (words[0] === 'look' && ['at','in','inside','into','under'].includes(words[1])){
+    words.splice(0, 2, words[1] === 'at' ? 'examine' : 'search');
+  }
+  if (words[0] === 'put' && words[1] === 'down') words.splice(0, 2, 'drop');
+  if (words[0] === 'turn' && words[1] === 'on'){ words.splice(0, 2, 'light'); }
+  if (words[0] === 'get' && ['in','into','on'].includes(words[1]) ) words.splice(0, 2, 'enter');
+  if (words[0] === 'go' && words[1] === 'to'){ words.splice(1, 1); }
+  // directions
+  if (DIRW[words[0]] && words.length === 1) return {verb:'go', dir:DIRW[words[0]]};
+  if (words[0] === 'enter' && words.length === 1) return {verb:'go', dir:'in'};
+  if (words[0] === 'enter' && (words.includes('boat') || words.includes('rowboat'))) return {verb:'row'};
+  if (words[0] === 'enter'){ return {verb:'go', dir:'in'}; }
+  const verb = VERBS[words[0]];
+  if (!verb) return {verb:'?', raw:words[0]};
+  const rest = words.slice(1);
+  let dirWord = null;
+  if ((verb === 'go' || verb === 'climb') && rest.length && DIRW[rest[0]]) dirWord = DIRW[rest[0]];
+  let i = rest.findIndex(w => PREPS.has(w));
+  const dwords = i < 0 ? rest : rest.slice(0, i);
+  const iwords = i < 0 ? [] : rest.slice(i + 1);
+  return {verb, dir:dirWord, dwords, iwords, prep: i < 0 ? null : rest[i]};
+}
+
+function run(input){
+  const p = parse(input);
+  if (!p) return;
+  if (G.over && !['restart','undo','restore','help','score'].includes(p.verb)){
+    return say(G.over === 'win' ? `You've already saved the ship! Type RESTART to play again.` : `You're dead. Type UNDO or RESTART.`);
+  }
+  const meta = ['help','hint','score','undo','restart','save','restore','inv','look','quit'];
+  if (!meta.includes(p.verb)) undoSnap = JSON.stringify(G);
+
+  const d = p.dwords ? resolve(p.dwords) : null;
+  const ind = p.iwords ? resolve(p.iwords) : null;
+  const draw = p.dwords ? p.dwords.join(' ') : '';
+  const iraw = p.iwords ? p.iwords.join(' ') : '';
+  let counts = true;
+
+  switch (p.verb){
+    case 'go':
+      if (p.dir) move(p.dir);
+      else if (d === 'stairs') doClimb('stairs');
+      else if (d === 'door' || d === 'lamp' || draw === 'lighthouse' || draw === 'tower') move(G.room === 'path' ? 'n' : 'in');
+      else if (draw === 'cottage' || draw === 'house') move(G.room === 'path' ? 'e' : 'in');
+      else if (draw === 'cave') move(G.room === 'beach' ? 'e' : 'in');
+      else if (draw === 'beach') move(G.room === 'path' ? 's' : 'out');
+      else if (draw === 'shed') move(G.room === 'cottage' ? 's' : 'in');
+      else say(draw ? `You can't see a way to get there from here. Try a direction like NORTH.` : `Go where?`);
+      break;
+    case 'look': if (draw) doExamine(d, draw); else look(); counts = false; break;
+    case 'examine': doExamine(d, draw); counts = false; break;
+    case 'take':
+      if (draw === 'all' || draw === 'everything'){
+        const vis = Object.keys(ITEMS).filter(id => !ITEMS[id].fixed && G.items[id].loc !== 'inv' && inScope(id));
+        if (!vis.length) say(`There's nothing here to take.`);
+        for (const id of vis){ say(ITEMS[id].name + ':'); doTake(id); }
+      } else doTake(d, draw);
+      break;
+    case 'drop': doDrop(d, draw); break;
+    case 'inv': doInventory(); counts = false; break;
+    case 'open':
+      if (!d && !draw && G.room === 'beach') doOpen('crate');
+      else doOpen(d, draw, ind);
+      break;
+    case 'close': if (d === 'drawer'){ G.items.drawer.open = false; say(`Closed.`); } else say(`You can't close that.`); break;
+    case 'unlock': doUnlock(d, draw); break;
+    case 'read': doRead(d, draw); break;
+    case 'light': doLight(d, draw, ind); break;
+    case 'fill': doFill(d, draw, ind); break;
+    case 'pour': doPour(d || (has('can') ? 'can' : null), ind); break;
+    case 'fit': if (doFit(d, ind) === null) say(d ? `That doesn't fit anywhere.` : `Fit what?`); break;
+    case 'put':
+      if (d === 'wick') doFit('wick', ind);
+      else if (d === 'can' && ind === 'lamp') doPour('can', 'lamp');
+      else if (d === 'can' && ind === 'drum') doFill('can');
+      else if (d === 'rope') doTie('rope', ind);
+      else if (d && ind) say(`That doesn't achieve anything.`);
+      else doDrop(d, draw);
+      break;
+    case 'tie': doTie(d, ind); break;
+    case 'climb': doClimb(d, p.dir); break;
+    case 'jump': doJump(); break;
+    case 'talk': doTalk(d || ind); break;
+    case 'search': doSearch(d || (G.room === 'ledge' ? 'nest' : null), draw); break;
+    case 'use': doUse(d, draw, ind, iraw); break;
+    case 'row': doBoat(); break;
+    case 'push':
+      if (d === 'boat') { if (words0(input) === 'push') doBoat(); else doSearch('boat'); }
+      else if (d === 'drum') say(`Far too heavy.`);
+      else say(`Nothing happens.`);
+      break;
+    case 'wait': say(`Time passes. The storm rages on.`); break;
+    case 'swim': say(`In THAT sea? You'd be dead in a minute.`); counts = false; break;
+    case 'drink': say(d === 'can' || d === 'drum' ? `Drinking lamp oil? Absolutely not.` : `You're not thirsty.`); counts = false; break;
+    case 'eat': say(`You're not hungry. You're a bit scared, actually.`); counts = false; break;
+    case 'kick': say(d === 'crate' ? `Ow. The crate wins. Maybe use a tool.` : `Ow.`); break;
+    case 'shout': say(G.room === 'gallery' ? `You scream a warning at the ship. The storm swallows every word.` : `You shout. The storm shouts louder.`); break;
+    case 'magic': say(`A hollow voice says "Wrong game, I'm afraid."`); counts = false; break;
+    case 'pray': say(`You pray for the ship. Lighting the lamp would help more.`); break;
+    case 'dance': say(`You do a little jig. Nobody is watching, except perhaps a ghost.`); counts = false; break;
+    case 'help':
+      say(`Type simple commands like:\n  NORTH (or N), SOUTH, EAST, WEST, UP, DOWN\n  LOOK, EXAMINE TABLE, TAKE ROPE, DROP KEY\n  OPEN DRAWER, READ NOTEBOOK, INVENTORY (I)\n  LIGHT LANTERN, TIE ROPE TO POST, TALK\nStuck? Type HINT. Made a fatal mistake? Type UNDO.\nYour game saves itself automatically.`);
+      counts = false; break;
+    case 'hint': say(`HINT: ` + hintText(false), 'warn'); counts = false; break;
+    case 'score': say(`You have ${G.score} out of 100 points, in ${G.turns} moves.`); counts = false; break;
+    case 'undo':
+      if (!undoSnap) say(`There's nothing to undo.`);
+      else { G = JSON.parse(undoSnap); undoSnap = null; say(`Taken back. Time flows backward...`); look(); }
+      counts = false; break;
+    case 'restart': restart(); return;
+    case 'save': localStorage.setItem('gp-manual', JSON.stringify(G)); say(`Game saved. Type RESTORE to come back to this point.`); counts = false; break;
+    case 'restore': {
+      const s = localStorage.getItem('gp-manual');
+      if (!s) say(`You haven't saved a game yet. Type SAVE first. (Don't worry, the game also saves itself whenever you leave.)`);
+      else { G = JSON.parse(s); say(`Restored.`); look(); }
+      counts = false; break;
+    }
+    case 'quit': say(`There's no quitting while a ship's in danger! (Tap MENU at the top to leave. Your game will be saved.)`); counts = false; break;
+    default: say(`I don't know the word "${p.raw}". Type HELP for some ideas.`); counts = false;
+  }
+  if (counts && !G.over) tick();
+  persist(); status();
+}
+function words0(s){ return s.trim().toLowerCase().split(/\s+/)[0]; }
+
+function tick(){
+  G.turns++;
+  const left = SHIP_TURN - G.turns;
+  if (G.items.lamp.lit) return;
+  if (left === 120 || left === 80 || left === 40) say(`Through the storm, a ship's horn sounds. ${left > 60 ? 'It is out there, somewhere.' : 'It is CLOSER now.'}`, 'warn');
+  if (left === 15) say(`A ship's horn blares, desperately close! There's very little time left!`, 'warn');
+  if (left <= 0) end('lose', `A terrible grinding CRASH rolls in over the storm. Without the light to warn it, the ship has struck the rocks of Gull Point.\n\nYou were too late.`);
+}
+function persist(){ try { localStorage.setItem('gp-auto', JSON.stringify(G)); } catch(e){} }
+
+function banner(){
+  say(`    **** GULL POINT ****\n  A TEXT ADVENTURE IN 64K\n\nREADY.`);
+}
+function intro(){
+  say(`It's a wild night on the coast. You've been sent with a message for the old lighthouse keeper of Gull Point, but as you reach the headland you see the light has gone dark... and somewhere out in the storm, a ship is heading for the rocks.\n\n(Type HELP for instructions. Tap the buttons below for quick commands.)`);
+  say('');
+  look();
+}
+function restart(){
+  G = freshState(); undoSnap = null; out.innerHTML = ''; queue = [];
+  banner(); intro(); persist(); status();
+}
+
+// ================= INPUT =================
+$('line').addEventListener('submit', e => {
+  e.preventDefault();
+  const v = cmdEl.value.trim();
+  cmdEl.value = '';
+  if (!v) return;
+  flush();
+  say('> ' + v.toUpperCase(), 'cmd');
+  setTimeout(() => { skipAll = false; run(v); }, 0);
+});
+for (const b of document.querySelectorAll('#keys button')){
+  b.addEventListener('click', () => {
+    if (b.dataset.c){
+      flush(); say('> ' + b.dataset.c.toUpperCase(), 'cmd');
+      setTimeout(() => { skipAll = false; run(b.dataset.c); }, 0);
+    } else { cmdEl.value = b.dataset.t.toUpperCase(); cmdEl.focus(); }
+  });
+}
+out.addEventListener('click', () => flush());
+document.addEventListener('keydown', e => { if (document.activeElement !== cmdEl && e.key.length === 1 && !e.metaKey && !e.ctrlKey) cmdEl.focus(); });
+
+// ================= BOOT =================
+const saved = localStorage.getItem('gp-auto');
+if (saved){
+  try {
+    G = JSON.parse(saved);
+    if (G.over) { restart(); }
+    else { banner(); say(`Welcome back! Your adventure continues...\n(Type RESTART to begin again.)\n`); look(); status(); }
+  } catch(e){ restart(); }
+} else restart();
+window.__gp = { run, get G(){ return G; } };
+})();
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')){
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+</script>
+</body>
+</html>

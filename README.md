@@ -1,0 +1,14 @@
+# Retro Arcade
+
+Two small games that run in a phone's web browser and can be installed to the home screen like an app. They work offline once installed.
+
+- **Firefly Frenzy** (`firefly.html`): a maze-chase game. You're a firefly collecting glow-orbs in a night garden while four beetles chase you. Eat a moonflower and the beetles flee, so you can catch them for bonus points. Swipe or use the on-screen arrows.
+- **The Lighthouse at Gull Point** (`adventure.html`): an 80s-style text adventure. Type commands like `NORTH`, `TAKE ROPE` or `OPEN DRAWER` to relight the lighthouse before a ship hits the rocks. Type `HELP` for instructions and `HINT` if you get stuck. Progress saves automatically.
+
+## Install on your phone
+1. Open the GitHub Pages link on your phone.
+2. **iPhone (Safari):** tap Share, then **Add to Home Screen**.
+   **Android (Chrome):** tap ⋮, then **Add to Home screen** or **Install app**.
+
+## Hosting
+These are plain HTML files with no build step. To publish them, open the repository's **Settings → Pages**, choose **Deploy from a branch**, then pick `main` and `/ (root)`.
