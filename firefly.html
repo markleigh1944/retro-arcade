@@ -8,7 +8,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Firefly Frenzy</title>
-<meta name="claude:search" content="Firefly Frenzy, a maze-chase arcade game in the dot-eating genre. Steer a glowing firefly through a night-garden hedge maze collecting glow-orbs while four beetles chase you; moonflowers make the beetles flee. Swipe, arrow keys or on-screen d-pad.">
+<meta name="claude:search" content="Firefly Frenzy, a maze-chase arcade game in the dot-eating genre. Steer a glowing firefly through a night-garden hedge maze collecting glow-orbs while four beetles chase you; moonflowers make the beetles flee. Swipe, arrow keys or an on-screen touchpad.">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -29,13 +29,19 @@
     width:38px;height:34px;font-size:16px;display:grid;place-items:center;cursor:pointer;text-decoration:none}
   #stage{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;position:relative;padding:4px}
   canvas{display:block;border-radius:10px}
-  #controls{flex:0 0 auto;display:grid;grid-template-columns:repeat(3,64px);grid-template-rows:repeat(3,56px);
-    gap:6px;justify-content:center;padding:6px 0 14px}
-  #controls button{border:none;border-radius:14px;background:rgba(200,255,140,.12);color:#e8ffc8;font-size:24px;
-    box-shadow:inset 0 0 0 1px rgba(200,255,140,.25);touch-action:none}
-  #controls button:active,#controls button.on{background:rgba(200,255,140,.32)}
-  #controls .up{grid-column:2;grid-row:1}#controls .left{grid-column:1;grid-row:2}
-  #controls .right{grid-column:3;grid-row:2}#controls .down{grid-column:2;grid-row:3}
+  #controls{flex:0 0 auto;display:flex;justify-content:center;padding:6px 14px 28px}
+  #pad{position:relative;width:min(100%,340px);height:clamp(130px,22vh,190px);border-radius:28px;touch-action:none;
+    background:radial-gradient(circle at 50% 50%,rgba(200,255,140,.10),rgba(200,255,140,.04) 70%);
+    box-shadow:inset 0 0 0 1px rgba(200,255,140,.28);overflow:hidden}
+  #pad .hint{position:absolute;color:rgba(232,255,200,.35);font-size:20px;line-height:1;transition:color .1s,transform .1s}
+  #pad .hint.on{color:#f2ff7a;transform:scale(1.35);text-shadow:0 0 10px #c8ff3a}
+  #pad .u{left:50%;top:10px;translate:-50% 0}#pad .d{left:50%;bottom:10px;translate:-50% 0}
+  #pad .l{left:14px;top:50%;translate:0 -50%}#pad .r{right:14px;top:50%;translate:0 -50%}
+  #pad .label{position:absolute;inset:0;display:grid;place-items:center;font-size:12px;letter-spacing:.14em;color:rgba(232,255,200,.3);pointer-events:none}
+  #knob{position:absolute;width:64px;height:64px;margin:-32px 0 0 -32px;border-radius:50%;pointer-events:none;display:none;
+    background:radial-gradient(circle,rgba(242,255,122,.55),rgba(200,255,80,.15) 70%);box-shadow:0 0 18px rgba(200,255,80,.5)}
+  #base{position:absolute;width:110px;height:110px;margin:-55px 0 0 -55px;border-radius:50%;pointer-events:none;display:none;
+    box-shadow:inset 0 0 0 2px rgba(200,255,140,.25)}
   @media (pointer:fine){#controls{display:none}}
   #overlay{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;
     background:rgba(3,10,6,.78);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);text-align:center;padding:24px;z-index:5}
@@ -61,15 +67,16 @@
 </header>
 <div id="stage"><canvas id="game"></canvas></div>
 <div id="controls">
-  <button class="up" data-d="up" aria-label="Up">▲</button>
-  <button class="left" data-d="left" aria-label="Left">◀</button>
-  <button class="right" data-d="right" aria-label="Right">▶</button>
-  <button class="down" data-d="down" aria-label="Down">▼</button>
+  <div id="pad" aria-label="Touchpad: slide your thumb toward the direction you want">
+    <span class="hint u">▲</span><span class="hint d">▼</span><span class="hint l">◀</span><span class="hint r">▶</span>
+    <div class="label">SLIDE TO STEER</div>
+    <div id="base"></div><div id="knob"></div>
+  </div>
 </div>
 <div id="overlay">
   <h1>Firefly<br>Frenzy</h1>
   <p id="ovText">Glide through the night garden and gather every glow-orb. Dodge the beetles. Grab a moonflower and the beetles flee. Then you can catch them!</p>
-  <div class="legend"><span>Swipe or use the arrows</span><span>Tap ❚❚ to pause</span></div>
+  <div class="legend"><span>Slide on the touchpad or swipe the maze</span><span>Tap ❚❚ to pause</span></div>
   <button id="playBtn">Play</button>
 </div>
 <script>
@@ -624,9 +631,42 @@ stage.addEventListener('mousemove', e => {
     sx = e.clientX; sy = e.clientY;
   }
 });
-for (const b of document.querySelectorAll('#controls button')){
-  b.addEventListener('pointerdown', e => { e.preventDefault(); audio(); setDir(b.dataset.d); b.classList.add('on'); });
-  for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(ev, () => b.classList.remove('on'));
+// Touchpad: a floating joystick. Put a thumb down anywhere and slide toward the way you want to go.
+// Keep sliding to change direction without lifting; the centre follows your thumb if it drifts too far.
+{
+  const pad = $('pad'), knob = $('knob'), base = $('base');
+  const hints = {up: pad.querySelector('.u'), down: pad.querySelector('.d'), left: pad.querySelector('.l'), right: pad.querySelector('.r')};
+  const DEAD = 10, MAXR = 42;
+  let pid = null, ox = 0, oy = 0;
+  const local = e => { const r = pad.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  const show = (d) => { for (const k in hints) hints[k].classList.toggle('on', k === d); };
+  pad.addEventListener('pointerdown', e => {
+    e.preventDefault(); audio();
+    pid = e.pointerId; pad.setPointerCapture(pid);
+    [ox, oy] = local(e);
+    base.style.left = knob.style.left = ox + 'px'; base.style.top = knob.style.top = oy + 'px';
+    base.style.display = knob.style.display = 'block';
+  });
+  pad.addEventListener('pointermove', e => {
+    if (e.pointerId !== pid) return;
+    e.preventDefault();
+    const [x, y] = local(e);
+    let dx = x - ox, dy = y - oy, dist = Math.hypot(dx, dy);
+    if (dist > MAXR){ // drag the centre along so a change of direction responds instantly
+      ox = x - dx / dist * MAXR; oy = y - dy / dist * MAXR; dx = x - ox; dy = y - oy; dist = MAXR;
+      base.style.left = ox + 'px'; base.style.top = oy + 'px';
+    }
+    knob.style.left = x + 'px'; knob.style.top = y + 'px';
+    if (dist < DEAD) return;
+    const d = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : (dy > 0 ? 'down' : 'up');
+    if (player && player.next !== d){ setDir(d); try{ navigator.vibrate && navigator.vibrate(8); }catch(_){} }
+    show(d);
+  });
+  const up = e => {
+    if (e.pointerId !== pid) return;
+    pid = null; base.style.display = knob.style.display = 'none'; show(null);
+  };
+  pad.addEventListener('pointerup', up); pad.addEventListener('pointercancel', up);
 }
 function resume(){ if (state === 'paused'){ state = prevState; hideOverlay(); } }
 $('playBtn').addEventListener('click', () => {
