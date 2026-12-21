@@ -7,8 +7,8 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>Gull Point – Text Adventure</title>
-<meta name="claude:search" content="The Lighthouse at Gull Point, a retro interactive-fiction text adventure styled like an 8-bit home computer screen in blue and lilac. Type commands such as NORTH, TAKE ROPE or OPEN DRAWER to explore a stormy headland and relight a lighthouse before a ship is wrecked.">
+<title>Gull Point – Text Adventures</title>
+<meta name="claude:search" content="The Lighthouse at Gull Point, a retro interactive-fiction text adventure styled like an 8-bit home computer screen in blue and lilac. Type commands such as NORTH, TAKE ROPE or OPEN DRAWER to explore a stormy headland and relight a lighthouse before a ship is wrecked. After that, it generates endless new random adventures in haunted manors, jungle temples, space stations and more.">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -53,6 +53,7 @@
   <button data-c="look">LOOK</button><button data-c="inventory">INV</button><button data-t="take ">TAKE</button>
   <button data-t="examine ">EXAM</button><button data-t="use ">USE</button><button data-c="hint">HINT</button>
 </div>
+<script src="adventure-gen.js"></script>
 <script>
 (() => {
 'use strict';
@@ -242,11 +243,13 @@ let skipAll = false;
 function flush(){ skipAll = true; setTimeout(() => { if (!typing) skipAll = false; }, 0); }
 function scroll(){ out.scrollTop = out.scrollHeight; }
 function status(){
-  $('status').textContent = G.over ? 'GAME OVER' : `SCORE ${G.score}/100  MOVES ${G.turns}`;
+  $('status').textContent = G.over ? (G.over === 'win' ? 'SOLVED! TYPE NEW' : 'GAME OVER') : `SCORE ${G.score}/${G.max || 100}  MOVES ${G.turns}`;
+  updateKeys();
 }
 
 // ================= ROOMS =================
 function look(){
+  if (G.mode === 'gen') return gLook();
   const r = ROOMS[G.room];
   say(r.name, 'room');
   say(r.desc());
@@ -292,8 +295,9 @@ function end(kind, text){
   say(text, kind === 'win' ? '' : 'warn');
   if (kind === 'win'){
     say(`*** YOU HAVE WON ***`, 'end');
-    say(`You scored ${G.score} out of 100 in ${G.turns} moves.`, 'end');
-    say(`Type RESTART to play again.`, 'end');
+    say(`You scored ${G.score} out of ${G.max || 100} in ${G.turns} moves.`, 'end');
+    try { localStorage.setItem('gp-solved', String(+(localStorage.getItem('gp-solved') || 0) + 1)); } catch(e){}
+    say(`Type NEW (or tap the NEW button) for a brand-new adventure!`, 'end');
   } else {
     say(kind === 'lose' ? `*** THE SHIP IS LOST ***` : `*** YOU HAVE DIED ***`, 'end');
     say(`Type UNDO to take back that move, or RESTART.`, 'end');
@@ -573,6 +577,10 @@ const VERBS = {
   help:'help', hint:'hint', hints:'hint', clue:'hint', score:'score',
   undo:'undo', restart:'restart', reset:'restart', newgame:'restart', save:'save', load:'restore', restore:'restore',
   go:'go', walk:'go', run:'go', head:'go', travel:'go', swim:'swim', drink:'drink', eat:'eat', kick:'kick', shout:'shout', yell:'shout',
+  dig:'dig', excavate:'dig', shovel:'dig', clear:'dig', give:'give', feed:'give', offer:'give', bribe:'give',
+  cross:'cross', bridge:'cross', cut:'cut', chop:'cut', hack:'cut', slash:'cut', slice:'cut', snip:'cut', melt:'cut',
+  type:'code', dial:'code', punch:'code', say:'code', code:'code', touch:'touch', feel:'touch', rub:'touch', lick:'touch',
+  pull:'pull', yank:'pull', tug:'pull', wave:'light', new:'new', another:'new', next:'new',
   quit:'quit', q:'quit', xyzzy:'magic', plugh:'magic', abracadabra:'magic', pray:'pray', dance:'dance', sing:'dance',
 };
 function parse(input){
@@ -585,7 +593,8 @@ function parse(input){
     words.splice(0, 2, words[1] === 'at' ? 'examine' : 'search');
   }
   if (words[0] === 'put' && words[1] === 'down') words.splice(0, 2, 'drop');
-  if (words[0] === 'turn' && words[1] === 'on'){ words.splice(0, 2, 'light'); }
+  if ((words[0] === 'turn' || words[0] === 'switch') && words[1] === 'on'){ words.splice(0, 2, 'light'); }
+  if (words[0] === 'enter' && /^\d+$/.test(words[1] || '')) return {verb:'code', code:words[1], dwords:[], iwords:[]};
   if (words[0] === 'get' && ['in','into','on'].includes(words[1]) ) words.splice(0, 2, 'enter');
   if (words[0] === 'go' && words[1] === 'to'){ words.splice(1, 1); }
   // directions
@@ -601,20 +610,29 @@ function parse(input){
   let i = rest.findIndex(w => PREPS.has(w));
   const dwords = i < 0 ? rest : rest.slice(0, i);
   const iwords = i < 0 ? [] : rest.slice(i + 1);
-  return {verb, dir:dirWord, dwords, iwords, prep: i < 0 ? null : rest[i]};
+  return {verb, dir:dirWord, dwords, iwords, prep: i < 0 ? null : rest[i], raw:words[0], code: rest.find(w => /^\d+$/.test(w))};
 }
 
 function run(input){
   const p = parse(input);
   if (!p) return;
+  if (p.verb === 'new') return newAdventure();
   if (G.over && !['restart','undo','restore','help','score'].includes(p.verb)){
-    return say(G.over === 'win' ? `You've already saved the ship! Type RESTART to play again.` : `You're dead. Type UNDO or RESTART.`);
+    return say(G.over === 'win' ? `You've solved this one! Type NEW for a brand-new adventure, or RESTART to replay it.` : `That was the end of you. Type UNDO, RESTART or NEW.`);
   }
   const meta = ['help','hint','score','undo','restart','save','restore','inv','look','quit'];
   if (!meta.includes(p.verb)) undoSnap = JSON.stringify(G);
+  if (G.mode === 'gen'){
+    if (['help','hint','score','undo','restart','save','restore','quit'].includes(p.verb)) gullRun(p, input);
+    else gRun(p);
+    persist(); status(); return;
+  }
+  gullRun(p, input);
+}
+function gullRun(p, input){
 
-  const d = p.dwords ? resolve(p.dwords) : null;
-  const ind = p.iwords ? resolve(p.iwords) : null;
+  const d = (G.mode !== 'gen' && p.dwords) ? resolve(p.dwords) : null;
+  const ind = (G.mode !== 'gen' && p.iwords) ? resolve(p.iwords) : null;
   const draw = p.dwords ? p.dwords.join(' ') : '';
   const iraw = p.iwords ? p.iwords.join(' ') : '';
   let counts = true;
@@ -682,15 +700,19 @@ function run(input){
     case 'pray': say(`You pray for the ship. Lighting the lamp would help more.`); break;
     case 'dance': say(`You do a little jig. Nobody is watching, except perhaps a ghost.`); counts = false; break;
     case 'help':
+      if (G.mode === 'gen'){
+        say(`Type simple commands like:\n  NORTH (or N), SOUTH, EAST, WEST\n  LOOK, EXAMINE DESK, TAKE KEY, DROP ROPE\n  OPEN CHEST, READ NOTE, INVENTORY (I)\n  UNLOCK DOOR, DIG, CROSS, CUT, GIVE BONE TO DOG\n  LIGHT LAMP, ENTER 1234, USE SHOVEL\nStuck? Type HINT. Made a fatal mistake? Type UNDO.\nType NEW for a different adventure.`);
+        counts = false; break;
+      }
       say(`Type simple commands like:\n  NORTH (or N), SOUTH, EAST, WEST, UP, DOWN\n  LOOK, EXAMINE TABLE, TAKE ROPE, DROP KEY\n  OPEN DRAWER, READ NOTEBOOK, INVENTORY (I)\n  LIGHT LANTERN, TIE ROPE TO POST, TALK\nStuck? Type HINT. Made a fatal mistake? Type UNDO.\nYour game saves itself automatically.`);
       counts = false; break;
-    case 'hint': say(`HINT: ` + hintText(false), 'warn'); counts = false; break;
-    case 'score': say(`You have ${G.score} out of 100 points, in ${G.turns} moves.`); counts = false; break;
+    case 'hint': say(`HINT: ` + (G.mode === 'gen' ? gHint() : hintText(false)), 'warn'); counts = false; break;
+    case 'score': say(`You have ${G.score} out of ${G.max || 100} points, in ${G.turns} moves.`); counts = false; break;
     case 'undo':
       if (!undoSnap) say(`There's nothing to undo.`);
       else { G = JSON.parse(undoSnap); undoSnap = null; say(`Taken back. Time flows backward...`); look(); }
       counts = false; break;
-    case 'restart': restart(); return;
+    case 'restart': if (G.mode === 'gen') restartGen(); else restart(); return;
     case 'save': localStorage.setItem('gp-manual', JSON.stringify(G)); say(`Game saved. Type RESTORE to come back to this point.`); counts = false; break;
     case 'restore': {
       const s = localStorage.getItem('gp-manual');
@@ -698,11 +720,292 @@ function run(input){
       else { G = JSON.parse(s); say(`Restored.`); look(); }
       counts = false; break;
     }
-    case 'quit': say(`There's no quitting while a ship's in danger! (Tap MENU at the top to leave. Your game will be saved.)`); counts = false; break;
-    default: say(`I don't know the word "${p.raw}". Type HELP for some ideas.`); counts = false;
+    case 'quit': say(G.mode === 'gen' ? `Tap MENU at the top to leave. Your game will be saved.` : `There's no quitting while a ship's in danger! (Tap MENU at the top to leave. Your game will be saved.)`); counts = false; break;
+    default: say(VERBS[p.raw] ? `That doesn't seem to help here.` : `I don't know the word "${p.raw}". Type HELP for some ideas.`); counts = false;
   }
+  if (G.mode === 'gen') return;
   if (counts && !G.over) tick();
   persist(); status();
+}
+
+// ================= RANDOM ADVENTURES =================
+const GDIR = {n:'north', s:'south', e:'east', w:'west'};
+const GOPP = {n:'s', s:'n', e:'w', w:'e'};
+function makeGen(seed, theme, num){
+  const w = AdvGen.generate(seed, theme);
+  return Object.assign({mode:'gen', seed, num}, w, {room:w.start, turns:0, score:0, scored:{}, visited:{}, over:null});
+}
+function newAdventure(){
+  const ids = AdvGen.themeIds.filter(t => !(G && G.theme === t));
+  const theme = ids[Math.floor(Math.random() * ids.length)];
+  const seed = (Date.now() ^ Math.floor(Math.random() * 1e9)) >>> 0;
+  const num = Math.max(2, (G && G.num || 1) + 1);
+  G = makeGen(seed, theme, num); undoSnap = null;
+  out.innerHTML = ''; queue = [];
+  banner(); genIntro(); persist(); status();
+}
+function restartGen(){
+  G = makeGen(G.seed, G.theme, G.num); undoSnap = null;
+  out.innerHTML = ''; queue = [];
+  banner(); genIntro(); persist(); status();
+}
+function genIntro(){
+  say(G.intro + `\n\nFind the ${G.items[G.goal].name} and bring it back here.\n(Type HELP for instructions, HINT if you get stuck.)`);
+  say('');
+  gLook();
+}
+function gHas(id){ return !!(id && G.items[id] && G.items[id].loc === 'inv'); }
+function gInScope(id){
+  const it = G.items[id]; if (!it || !it.loc) return false;
+  if (it.loc === 'inv' || it.loc === G.room) return true;
+  const c = G.items[it.loc];
+  return !!(c && c.container && c.open && c.loc === G.room);
+}
+function gResolve(words){
+  if (!words || !words.length) return null;
+  let best = null, bs = 0;
+  for (const id of Object.keys(G.items)){
+    if (!gInScope(id)) continue;
+    const it = G.items[id]; let sc = 0;
+    for (const w of words){
+      if (it.words.includes(w)) sc += 2;
+      else if (w.length > 3 && it.words.some(x => x.startsWith(w) || w.startsWith(x))) sc += 1;
+    }
+    if (sc > bs){ best = id; bs = sc; }
+  }
+  return best;
+}
+function aName(n){ return /^[A-Z]/.test(n) ? 'the ' + n : (/^[aeiou]/i.test(n) ? 'an ' : 'a ') + n; }
+function gContents(cid){ return Object.keys(G.items).filter(k => G.items[k].loc === cid); }
+function gLook(){
+  const r = G.rooms[G.room];
+  say(r.name, 'room');
+  let s = r.desc;
+  for (const l of G.locks) if (l.room === G.room) s += ' ' + (l.solved ? l.text.open : l.text.blocked);
+  say(s);
+  const here = Object.keys(G.items).filter(id => G.items[id].loc === G.room);
+  const show = here.filter(id => G.items[id].show);
+  const loose = here.filter(id => !G.items[id].fixed);
+  if (show.length) say('You notice ' + show.map(id => aName(G.items[id].name)).join(', ') + '.');
+  for (const c of show.filter(id => G.items[id].container && G.items[id].open)){
+    const inside = gContents(c);
+    if (inside.length) say(`In the ${G.items[c].name}: ` + inside.map(id => aName(G.items[id].name)).join(', ') + '.');
+  }
+  if (loose.length) say('You can see ' + loose.map(id => aName(G.items[id].name)).join(', ') + '.');
+  say('Exits: ' + Object.keys(r.exits).map(d => GDIR[d]).join(', ') + '.');
+}
+function gSolve(l){
+  l.solved = true; award(l.id, 10);
+  say(l.text.solve);
+  if (l.kind === 'gap' || l.kind === 'guard') G.items[l.item].loc = null;
+  if (['guard','rubble','vines','dark'].includes(l.kind)) G.items[l.obs].loc = null;
+}
+function gMove(dir){
+  const r = G.rooms[G.room], to = r.exits[dir];
+  if (!to) return say(`You can't go that way.`);
+  const l = G.locks.find(l => !l.solved && ((l.room === G.room && l.dir === dir) || (l.to === G.room && l.dir === GOPP[dir])));
+  if (l){
+    if (l.kind === 'dark' && gHas(l.item) && G.items[l.item].lit) gSolve(l);
+    else return say(l.text.blocked);
+  }
+  G.room = to; G.visited[to] = true;
+  gLook();
+  if (to === G.start && gHas(G.goal)){ award('win', 20); end('win', G.win); }
+}
+// Try to get past an obstacle in this room. filter picks which; tool is the item being used, if any.
+function gTry(filter, tool){
+  const ls = G.locks.filter(l => l.room === G.room && !l.solved && filter(l));
+  if (!ls.length) return false;
+  for (const l of ls){
+    if (tool && tool !== l.item) continue;
+    if (l.kind === 'dark'){
+      if (gHas(l.item) && G.items[l.item].lit){ say(`Your light is ready. Just head ${GDIR[l.dir]}.`); return true; }
+      continue;
+    }
+    if (gHas(l.item)){ gSolve(l); return true; }
+  }
+  if (tool && !ls.some(l => l.item === tool)) say(`The ${G.items[tool].name} won't help with that.`);
+  else say(ls[0].text.need);
+  return true;
+}
+function gArgs(p){
+  const d = gResolve(p.dwords), ind = gResolve(p.iwords);
+  const tool = [d, ind].find(x => x && !G.items[x].fixed) || null;
+  const ob = [d, ind].find(x => x && G.items[x].obstacle) || null;
+  return {d, ind, tool, ob};
+}
+function gLight(id){
+  let it = id && G.items[id];
+  if (it && it.igniter){ id = Object.keys(G.items).find(k => G.items[k].igniter === id); it = id && G.items[id]; }
+  if (!it || !it.lamp){
+    const lamp = Object.keys(G.items).find(k => G.items[k].lamp && gHas(k));
+    if (!lamp) return say(id ? `You can't light that.` : `You have nothing to light.`);
+    id = lamp; it = G.items[id];
+  }
+  if (!gHas(id)) return say(`You need to be holding the ${it.name}.`);
+  if (it.lit) return say(`It's already lit.`);
+  if (!gHas(it.igniter)) return say(`You've nothing to light it with. You need the ${G.items[it.igniter].name}.`);
+  it.lit = true; award('lit', 0);
+  say(it.lightText);
+}
+function gHazard(verb, id){
+  const hz = Object.keys(G.items).find(k => {
+    const it = G.items[k];
+    return it.hazard && it.hazard.includes(verb) && gInScope(k) && (!id || id === k || ['jump','swim'].includes(verb));
+  });
+  if (hz){ end(DEATH, G.items[hz].death); return true; }
+  return false;
+}
+function gHint(){
+  const where = id => {
+    const it = G.items[id], c = G.items[it.loc];
+    if (c && c.container) return `Try opening the ${c.name} in the ${G.rooms[c.loc].name}.`;
+    return G.rooms[it.loc] ? `Look in the ${G.rooms[it.loc].name}.` : '';
+  };
+  const ls = G.locks.filter(l => !l.solved).sort((a, b) => a.order - b.order);
+  if (ls.length){
+    const l = ls[0], rn = G.rooms[l.room].name;
+    for (const id of [l.item, l.item2].filter(Boolean)) if (!gHas(id)) return `You'll need the ${G.items[id].name}. ${where(id)}`;
+    if (l.kind === 'dark') return G.items[l.item].lit ? `Head ${GDIR[l.dir]} from the ${rn}.` : `LIGHT the ${G.items[l.item].name}, then head ${GDIR[l.dir]} from the ${rn}.`;
+    if (l.kind === 'code') return `READ the ${G.items[l.item].name} for the code, then go to the ${rn} and ENTER it.`;
+    return `Go to the ${rn} and USE the ${G.items[l.item].name} there.`;
+  }
+  if (!gHas(G.goal)) return `The ${G.items[G.goal].name} is in the ${G.rooms[G.items[G.goal].loc].name}. Go and TAKE it!`;
+  return `Carry the ${G.items[G.goal].name} back to the ${G.rooms[G.start].name}.`;
+}
+function gRun(p){
+  const {d, ind, tool, ob} = gArgs(p);
+  const draw = (p.dwords || []).join(' ');
+  const nope = raw => say(raw ? `You don't see any ${raw} here.` : `What do you want to do that with?`);
+  const act = (kinds, fallback) => {
+    const f = l => (!kinds || kinds.includes(l.kind)) && (!ob || l.obsName === G.items[ob].name);
+    if (!gTry(f, tool)) say(fallback);
+  };
+  let counts = true;
+  switch (p.verb){
+    case 'go':
+      if (p.dir && GDIR[p.dir]) gMove(p.dir);
+      else say(p.dir ? `You can't go that way. Try NORTH, SOUTH, EAST or WEST.` : `Go where? Try a direction like NORTH.`);
+      break;
+    case 'look': if (draw) gExamine(d, draw); else gLook(); counts = false; break;
+    case 'examine': if (!draw) gLook(); else gExamine(d, draw); counts = false; break;
+    case 'take':
+      if (draw === 'all' || draw === 'everything'){
+        const vis = Object.keys(G.items).filter(id => !G.items[id].fixed && G.items[id].loc !== 'inv' && gInScope(id));
+        if (!vis.length) say(`There's nothing here to take.`);
+        for (const id of vis){ say(G.items[id].name + ':'); gTake(id); }
+      } else gTake(d, draw);
+      break;
+    case 'drop':
+      if (!d || !gHas(d)) say(draw ? `You aren't carrying any ${draw}.` : `Drop what?`);
+      else { G.items[d].loc = G.room; say(`Dropped.`); }
+      break;
+    case 'inv': {
+      const inv = Object.keys(G.items).filter(id => G.items[id].loc === 'inv');
+      say(inv.length ? `You are carrying:\n` + inv.map(id => '  ' + G.items[id].name + (G.items[id].lit ? ' (lit)' : '')).join('\n') : `You are empty-handed.`);
+      counts = false; break;
+    }
+    case 'open': case 'search':
+      if (d && G.items[d].container) gOpen(d);
+      else if (!d && p.verb === 'search'){
+        const c = Object.keys(G.items).find(k => G.items[k].container && G.items[k].loc === G.room && !G.items[k].open);
+        if (c) gOpen(c); else say(`You search around but find nothing new.`);
+      }
+      else if (ob || !d) act(null, d ? `You can't open that.` : `Open what?`);
+      else say(draw && !d ? `You don't see any ${draw} here.` : `You can't open that.`);
+      break;
+    case 'close':
+      if (d && G.items[d].container){ G.items[d].open = false; say(`Closed.`); } else say(`You can't close that.`);
+      break;
+    case 'unlock': act(['door','code'], `There's nothing here to unlock.`); break;
+    case 'dig': act(['rubble'], `You scrabble at the ground. Nothing.`); break;
+    case 'cross': act(['gap'], `There's nothing to cross here.`); break;
+    case 'cut': act(['vines'], `There's nothing here to cut.`); break;
+    case 'give': act(['guard'], tool ? `There's nobody here to give that to.` : `Give what?`); break;
+    case 'put': case 'fit': case 'tie': case 'fill': case 'pour':
+      if (ob || G.locks.some(l => l.room === G.room && !l.solved && l.item === tool)) act(null, `That doesn't help.`);
+      else if (d && gHas(d)){ G.items[d].loc = G.room; say(`You put it down.`); }
+      else nope(draw);
+      break;
+    case 'code': {
+      const l = G.locks.find(l => l.room === G.room && !l.solved && l.kind === 'code');
+      if (!l) say(`There's nothing here to enter a code into.`);
+      else if (!p.code) say(`Enter which code? (For example, ENTER 1234.)`);
+      else if (p.code === l.code) gSolve(l);
+      else say(`You enter ${p.code}. BZZT! Wrong code.`);
+      break;
+    }
+    case 'read':
+      if (!d) nope(draw);
+      else say(G.items[d].read || `There's nothing written on it.`);
+      counts = false; break;
+    case 'light': gLight(d); break;
+    case 'use':
+      if (!d) { nope(draw); break; }
+      if (G.items[d].hazard && gHazard(G.items[d].hazard[0], d)) break;
+      if (G.items[d].lamp || G.items[d].igniter){ gLight(d); break; }
+      if (G.items[d].note){
+        const l = G.locks.find(l => l.room === G.room && !l.solved && l.kind === 'code' && l.item === d);
+        if (l) gSolve(l); else say(G.items[d].read);
+        break;
+      }
+      if (G.items[d].container){ gOpen(d); break; }
+      if (!gTry(l => !ob || l.obsName === G.items[ob].name, tool || null)) say(`Nothing happens.`);
+      break;
+    case 'drink': case 'eat': case 'touch': case 'pull': case 'push': case 'jump': case 'swim':
+      if (gHazard(p.verb, d)) break;
+      say({drink:`You're not thirsty.`, eat:`You're not hungry.`, touch:`Nothing happens.`, pull:`Nothing happens.`, push:`Nothing happens.`, jump:`You jump on the spot. Wheee.`, swim:`There's nowhere to swim here.`}[p.verb]);
+      break;
+    case 'talk': {
+      const g = G.locks.find(l => l.room === G.room && !l.solved && l.kind === 'guard');
+      say(g ? `The ${g.obsName} doesn't seem interested in conversation. It might be interested in food, though.` : `There's nobody here to talk to.`);
+      break;
+    }
+    case 'climb': say(`There's nothing to climb here.`); break;
+    case 'wait': say(`Time passes.`); break;
+    case 'kick': say(ob ? `Ow. That didn't work. Maybe try a tool.` : `Ow.`); break;
+    case 'shout': say(`You shout. Your echo shouts back, a bit mockingly.`); break;
+    case 'magic': say(`A hollow voice says "Nice try."`); counts = false; break;
+    case 'pray': case 'dance': say(`You feel a little better. Nothing else happens.`); counts = false; break;
+    default: say(VERBS[p.raw] ? `That doesn't seem to help here.` : `I don't know the word "${p.raw}". Type HELP for some ideas.`); counts = false;
+  }
+  if (counts && !G.over) G.turns++;
+}
+function gTake(id, raw){
+  if (!id) return say(raw ? `You don't see any ${raw} here.` : `Take what?`);
+  const it = G.items[id];
+  if (it.loc === 'inv') return say(`You already have it.`);
+  if (it.fixed) return say(`That's not something you can carry.`);
+  it.loc = 'inv';
+  if (it.goal){ award('goal', 10); return say(`You've got ${aName(it.name)}! Now get it safely back to the ${G.rooms[G.start].name}.`, 'warn'); }
+  say(`Taken.`);
+}
+function gExamine(id, raw){
+  if (!id) return say(`You don't see any ${raw} here.`);
+  const it = G.items[id];
+  say(it.desc + (it.lit ? ' It is lit.' : ''));
+  if (it.container){
+    if (!it.open) say(`It's closed. You could OPEN it.`);
+    else { const c = gContents(id); say(c.length ? `Inside: ` + c.map(k => aName(G.items[k].name)).join(', ') + '.' : `It's empty.`); }
+  }
+}
+function gOpen(id){
+  const it = G.items[id];
+  if (it.open){ const c = gContents(id); return say(c.length ? `It's already open. Inside: ` + c.map(k => aName(G.items[k].name)).join(', ') + '.' : `It's open, and empty.`); }
+  it.open = true;
+  const c = gContents(id);
+  say(c.length ? `You open the ${it.name}. Inside you find ` + c.map(k => aName(G.items[k].name)).join(', ') + '!' : `You open the ${it.name}. It's empty.`);
+}
+function updateKeys(){
+  const b = document.querySelector('#keys button:last-child');
+  if (!b || !G) return;
+  const [label, cmd] = G.over === 'win' ? ['NEW', 'new'] : G.over ? ['UNDO', 'undo'] : ['HINT', 'hint'];
+  b.textContent = label; b.dataset.c = cmd;
+  // flat generated maps have no up/down, so those buttons become OPEN and READ
+  const all = document.querySelectorAll('#keys button');
+  const setBtn = (el, label, c, t) => { el.textContent = label; if (c){ el.dataset.c = c; delete el.dataset.t; } else { el.dataset.t = t; delete el.dataset.c; } };
+  if (G.mode === 'gen'){ setBtn(all[4], 'OPEN', null, 'open '); setBtn(all[5], 'READ', null, 'read '); }
+  else { setBtn(all[4], 'UP', 'up'); setBtn(all[5], 'DOWN', 'down'); }
 }
 function words0(s){ return s.trim().toLowerCase().split(/\s+/)[0]; }
 
@@ -717,6 +1020,7 @@ function tick(){
 function persist(){ try { localStorage.setItem('gp-auto', JSON.stringify(G)); } catch(e){} }
 
 function banner(){
+  if (G && G.mode === 'gen') return say(`    **** ADVENTURE #${G.num} ****\n  ${G.title.toUpperCase()}\n\nREADY.`);
   say(`    **** GULL POINT ****\n  A TEXT ADVENTURE IN 64K\n\nREADY.`);
 }
 function intro(){
@@ -755,8 +1059,9 @@ const saved = localStorage.getItem('gp-auto');
 if (saved){
   try {
     G = JSON.parse(saved);
-    if (G.over) { restart(); }
-    else { banner(); say(`Welcome back! Your adventure continues...\n(Type RESTART to begin again.)\n`); look(); status(); }
+    if (G.over === 'win') newAdventure();
+    else if (G.over) { if (G.mode === 'gen') restartGen(); else restart(); }
+    else { banner(); say(`Welcome back! Your adventure continues...\n(Type RESTART to begin again, or NEW for a different adventure.)\n`); look(); status(); }
   } catch(e){ restart(); }
 } else restart();
 window.__gp = { run, get G(){ return G; } };
