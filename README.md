@@ -1,11 +1,13 @@
 # Retro Arcade
 
-Three small games that run in a phone's web browser and can be installed to the home screen like an app. They work offline once installed.
+Four small games that run in a phone's web browser and can be installed to the home screen like an app. They work offline once installed.
 
 - **Firefly Frenzy** (`firefly.html`): a maze-chase game. You're a firefly collecting glow-orbs in a night garden while four beetles chase you. Eat a moonflower and the beetles flee, so you can catch them for bonus points. Swipe or use the on-screen arrows.
 - **The Lighthouse at Gull Point** (`adventure.html`): an 80s-style text adventure. Type commands like `NORTH`, `TAKE ROPE` or `OPEN DRAWER` to relight the lighthouse before a ship hits the rocks. Type `HELP` for instructions and `HINT` if you get stuck. Progress saves automatically. Once it's solved, type `NEW` for a randomly generated adventure (haunted manor, jungle temple, space station, pirate island, wizard's tower or polar base). Each one has a different map, puzzles and hiding places. The generator lives in `adventure-gen.js`.
 
 - **SWARM** (`swarm.html`): an arcade shooter. Drag to steer, hold to fire, and hide behind the shields.
+
+- **Daily Word Search** (`wordsearch.html`): find 12 hidden words in a 12×12 grid. There is a new topic and puzzle every day (easier early in the week, harder at the weekend), plus random puzzles whenever you like.
 
 ## Install on your phone
 1. Open the GitHub Pages link on your phone.

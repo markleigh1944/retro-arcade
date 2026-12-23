@@ -1,7 +1,7 @@
 {
   "name": "Retro Arcade",
   "short_name": "Retro Arcade",
-  "description": "Firefly Frenzy (maze chase) The Lighthouse at Gull Point (text adventure) and SWARM (arcade shooter).",
+  "description": "Firefly Frenzy (maze chase) The Lighthouse at Gull Point (text adventure), SWARM (arcade shooter) and a Daily Word Search.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
