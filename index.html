@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Retro Arcade">
 <title>Retro Arcade</title>
-<meta name="claude:search" content="A menu screen for a small retro game collection with four games: a maze-chase arcade game, an 80s-style text adventure, a space shooter and a daily word search. Tap a card to play. Dark purple arcade look, installable on a phone home screen.">
+<meta name="claude:search" content="A menu screen for a small retro game collection with six games: a maze-chase arcade game, an 80s-style text adventure, a space shooter, a daily word search, a brick breaker and an asteroid shooter. Tap a card to play. Dark purple arcade look, installable on a phone home screen.">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -34,12 +34,19 @@
   .sw .art{background:#0b0d1a;overflow:hidden}.sw .art img{width:100%;height:100%;display:block}
   .ws{background:linear-gradient(135deg,#7a4a00,#3a2300)}
   .ws .art{background:#101633;color:#ffd84a;font-family:ui-monospace,Menlo,monospace;font-weight:800;font-size:15px;line-height:1.35;text-align:center;letter-spacing:.05em}
+  .nb{background:linear-gradient(135deg,#5a1f7a,#25103a)}
+  .nb .art{background:#120e2e;display:grid;grid-template-columns:repeat(3,1fr);gap:3px;padding:9px 7px;align-content:start;place-items:stretch;position:relative}
+  .nb .art i{height:7px;border-radius:2px;background:#ff5fd2;box-shadow:0 0 6px #ff5fd2}
+  .nb .art i:nth-child(n+4){background:#3fd0ff;box-shadow:0 0 6px #3fd0ff}
+  .nb .art b{position:absolute;left:30%;right:30%;bottom:9px;height:5px;border-radius:3px;background:#9ffcff}
+  .ad{background:linear-gradient(135deg,#7a3a10,#2a1206)}
+  .ad .art{background:#05060f;color:#7df9ff;display:grid;place-items:center;font-size:17px;letter-spacing:2px;text-shadow:0 0 8px #3fd0ff}
   .tip{max-width:440px;font-size:13px;opacity:.65;text-align:center;line-height:1.5;margin-top:10px}
 </style>
 </head>
 <body>
   <h1>Retro Arcade</h1>
-  <p class="sub">Four little games for your pocket</p>
+  <p class="sub">Six little games for your pocket</p>
   <a class="card ff" href="firefly.html">
     <div class="art"></div>
     <div><h2>Firefly Frenzy</h2><p>Maze-chase action. Gather every glow-orb, dodge the beetles, and turn the tables with a moonflower.</p></div>
@@ -55,6 +62,14 @@
   <a class="card ws" href="wordsearch.html">
     <div class="art">W O R<br>D S E<br>A R C</div>
     <div><h2>Daily Word Search</h2><p>Find 12 hidden words in a grid of letters. A new puzzle and topic every day, plus random ones whenever you like.</p></div>
+  </a>
+  <a class="card nb" href="bricks.html">
+    <div class="art"><i></i><i></i><i></i><i></i><i></i><i></i><b></b></div>
+    <div><h2>Neon Bricks</h2><p>Slide the paddle and bounce the ball to smash glowing bricks. Catch power-ups for a wider paddle, extra balls and more.</p></div>
+  </a>
+  <a class="card ad" href="asteroids.html">
+    <div class="art">◇ ▲ ◇</div>
+    <div><h2>Asteroid Drift</h2><p>Touch where you want to fly. Your ship turns, flies there and fires by itself as you smash drifting space rocks.</p></div>
   </a>
   <p class="tip">Install it like an app. On iPhone, tap <b>Share → Add to Home Screen</b> in Safari. On Android, tap <b>⋮ → Add to Home screen</b> (or <b>Install app</b>) in Chrome. All the games then work offline.</p>
 <script>

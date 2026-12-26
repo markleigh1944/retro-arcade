@@ -1,6 +1,6 @@
 # Retro Arcade
 
-Four small games that run in a phone's web browser and can be installed to the home screen like an app. They work offline once installed.
+Six small games that run in a phone's web browser and can be installed to the home screen like an app. They work offline once installed.
 
 - **Firefly Frenzy** (`firefly.html`): a maze-chase game. You're a firefly collecting glow-orbs in a night garden while four beetles chase you. Eat a moonflower and the beetles flee, so you can catch them for bonus points. Swipe or use the on-screen arrows.
 - **The Lighthouse at Gull Point** (`adventure.html`): an 80s-style text adventure. Type commands like `NORTH`, `TAKE ROPE` or `OPEN DRAWER` to relight the lighthouse before a ship hits the rocks. Type `HELP` for instructions and `HINT` if you get stuck. Progress saves automatically. Once it's solved, type `NEW` for a randomly generated adventure (haunted manor, jungle temple, space station, pirate island, wizard's tower or polar base). Each one has a different map, puzzles and hiding places. The generator lives in `adventure-gen.js`.
@@ -8,6 +8,8 @@ Four small games that run in a phone's web browser and can be installed to the h
 - **SWARM** (`swarm.html`): an arcade shooter. Drag to steer, hold to fire, and hide behind the shields.
 
 - **Daily Word Search** (`wordsearch.html`): find 12 hidden words in a 12×12 grid. There is a new topic and puzzle every day (easier early in the week, harder at the weekend), plus random puzzles whenever you like.
+- **Neon Bricks** (`bricks.html`): a brick breaker. Slide a finger to move the paddle; catch capsules for power-ups. The ball starts slow and speeds up each level.
+- **Asteroid Drift** (`asteroids.html`): touch and hold where you want to fly; the ship turns, thrusts and fires by itself. Starts with three slow rocks and gets busier each wave.
 
 ## Install on your phone
 1. Open the GitHub Pages link on your phone.

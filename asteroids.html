@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#05060f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Asteroid Drift</title>
+<meta name="claude:search" content="Asteroid Drift, a space-rock shooter in the asteroids genre with glowing vector graphics. Touch and hold where you want to go: the ship turns, flies toward your finger and fires automatically, breaking big rocks into smaller ones. Starts with a few slow rocks and gets busier each wave.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;overflow:hidden;background:#05060f;color:#e8f7ff;touch-action:none;
+    font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+  canvas{position:fixed;inset:0;width:100vw;height:100dvh;display:block}
+  header{position:fixed;left:0;right:0;top:0;display:flex;align-items:center;gap:12px;
+    padding:calc(env(safe-area-inset-top) + 8px) calc(env(safe-area-inset-right) + 12px) 0 calc(env(safe-area-inset-left) + 12px);
+    font-weight:800;font-size:15px;pointer-events:none;z-index:2}
+  header .stat{display:flex;flex-direction:column;line-height:1.1}
+  header small{font-size:10px;letter-spacing:.12em;opacity:.6}
+  header .grow{flex:1}
+  #lives{color:#7df9ff;letter-spacing:3px}
+  .iconbtn{pointer-events:auto;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.15);color:inherit;border-radius:10px;
+    width:40px;height:38px;font-size:16px;display:grid;place-items:center;cursor:pointer;text-decoration:none}
+  #overlay{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;
+    background:rgba(3,4,12,.78);text-align:center;padding:24px;z-index:5}
+  #overlay[hidden]{display:none}
+  #overlay h1{margin:0;font-size:44px;line-height:1;color:#ffb347;text-shadow:0 0 18px #ff7b2f}
+  #overlay p{margin:0;max-width:320px;opacity:.88;line-height:1.45}
+  #playBtn{margin-top:6px;font:inherit;font-size:20px;font-weight:800;padding:14px 36px;border-radius:999px;border:none;
+    background:linear-gradient(#ffd27a,#ff8a3d);color:#2a1200;box-shadow:0 0 24px rgba(255,150,60,.5);cursor:pointer}
+  #overlay a{color:#7df9ff;text-decoration:none;font-weight:700;padding:10px}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<header>
+  <a class="iconbtn" href="index.html" aria-label="Back to menu">‹</a>
+  <div class="stat"><small>SCORE</small><span id="score">0</span></div>
+  <div class="stat"><small>BEST</small><span id="high">0</span></div>
+  <div class="stat"><small>WAVE</small><span id="wave">1</span></div>
+  <div class="grow"></div>
+  <span id="lives"></span>
+  <button class="iconbtn" id="muteBtn" aria-label="Sound">🔊</button>
+  <button class="iconbtn" id="pauseBtn" aria-label="Pause">❚❚</button>
+</header>
+<div id="overlay">
+  <h1 id="ovTitle">Asteroid<br>Drift</h1>
+  <p id="ovText">Touch and hold where you want to go. Your ship turns toward your finger, flies there and fires automatically. Let go to drift. Smash every rock to clear the wave!</p>
+  <button id="playBtn">Play</button>
+  <a href="index.html">◀ Arcade menu</a>
+</div>
+<script>
+{
+'use strict';
+const $ = id => document.getElementById(id);
+const cv = $('c'), ctx = cv.getContext('2d');
+let W = 0, H = 0, dpr = 1;
+let state = 'title', prevState = null;
+let score = 0, high = +(localStorage.getItem('ad-high') || 0), lives = 3, wave = 1, nextLife = 10000;
+let ship, rocks = [], shots = [], parts = [], stars = [], msg = null, waveT = 0, respawnT = 0;
+const ROCK = {3: {r: 46, pts: 20}, 2: {r: 26, pts: 50}, 1: {r: 14, pts: 100}};
+
+// ---------- sound ----------
+let ac = null, muted = localStorage.getItem('ad-mute') === '1';
+function audio(){ if (!ac){ try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch(e){} } if (ac && ac.state === 'suspended') ac.resume(); }
+function tone(f, d, type = 'square', vol = .04, slide = 0, delay = 0){
+  if (muted || !ac) return;
+  const t = ac.currentTime + delay, o = ac.createOscillator(), g = ac.createGain();
+  o.type = type; o.frequency.setValueAtTime(f, t);
+  if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(30, f + slide), t + d);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.0001, t + d);
+  o.connect(g).connect(ac.destination); o.start(t); o.stop(t + d + .02);
+}
+const sfx = {
+  shot(){ tone(900, .06, 'square', .02, -500); },
+  boom(size){ tone(140 - size * 25, .25 + size * .08, 'sawtooth', .05, -80); },
+  die(){ tone(300, .8, 'sawtooth', .06, -260); },
+  wave(){ [440, 554, 659, 880].forEach((f, i) => tone(f, .12, 'triangle', .05, 0, i * .1)); },
+  life(){ [880, 1100, 1320].forEach((f, i) => tone(f, .1, 'triangle', .05, 0, i * .08)); },
+};
+function updateMute(){ $('muteBtn').textContent = muted ? '🔈' : '🔊'; }
+
+// ---------- difficulty ----------
+// Wave 1: three big, slow rocks. Each wave adds a rock (up to 9) and a little speed (capped at about double).
+function waveRocks(){ return Math.min(9, 2 + wave); }
+function rockSpeed(){ return Math.min(2.1, 0.75 + (wave - 1) * 0.12); }
+
+// ---------- setup ----------
+function resize(){
+  dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+  W = innerWidth; H = innerHeight;
+  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+  stars = Array.from({length: Math.round(W * H / 5000)}, () => ({x: Math.random() * W, y: Math.random() * H, s: Math.random() * 1.4 + .3, tw: Math.random() * 6}));
+}
+function makeRock(size, x, y, speedMul = 1){
+  const r = ROCK[size].r, a = Math.random() * Math.PI * 2, sp = (28 + Math.random() * 30) * rockSpeed() * speedMul * (1 + (3 - size) * .35);
+  const n = 9 + Math.floor(Math.random() * 4);
+  const shape = Array.from({length: n}, (_, i) => ({a: i / n * Math.PI * 2, d: r * (.72 + Math.random() * .35)}));
+  return {size, r, x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, rot: Math.random() * 6, spin: (Math.random() - .5) * 1.2, shape};
+}
+function startWave(){
+  rocks = [];
+  for (let i = 0; i < waveRocks(); i++){
+    // spawn around the edges, well away from the ship
+    let x, y;
+    do { x = Math.random() * W; y = Math.random() * H; } while (Math.hypot(x - ship.x, y - ship.y) < Math.min(W, H) * .38);
+    rocks.push(makeRock(3, x, y));
+  }
+  msg = {text: `Wave ${wave}`, t: 1.8};
+}
+function spawnShip(){ ship = {x: W / 2, y: H / 2, vx: 0, vy: 0, a: -Math.PI / 2, shield: 3, cool: 0, alive: true, thrust: false}; }
+function newGame(){
+  score = 0; lives = 3; wave = 1; nextLife = 10000; shots = []; parts = [];
+  spawnShip(); startWave(); state = 'play'; hud(); $('overlay').hidden = true;
+}
+function hud(){
+  $('score').textContent = score; $('high').textContent = high; $('wave').textContent = wave;
+  $('lives').textContent = '▲'.repeat(Math.max(0, lives));
+}
+function addScore(n){
+  score += n;
+  if (score >= nextLife){ nextLife += 10000; lives++; sfx.life(); msg = {text: 'Extra ship!', t: 1.5}; }
+  if (score > high){ high = score; localStorage.setItem('ad-high', high); }
+  hud();
+}
+function burst(x, y, color, n, speed = 120){
+  for (let i = 0; i < n; i++){ const a = Math.random() * Math.PI * 2, s = Math.random() * speed; parts.push({x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, t: .4 + Math.random() * .5, color}); }
+}
+const wrap = o => { const m = o.r || 0; if (o.x < -m) o.x += W + 2 * m; if (o.x > W + m) o.x -= W + 2 * m; if (o.y < -m) o.y += H + 2 * m; if (o.y > H + m) o.y -= H + 2 * m; };
+
+// ---------- controls ----------
+// Touch and hold: the ship turns toward your finger, flies toward it and fires. Let go to drift.
+let touch = null;
+const keys = {};
+cv.addEventListener('pointerdown', e => { if (state !== 'play') return; audio(); touch = {x: e.clientX, y: e.clientY, id: e.pointerId}; cv.setPointerCapture(e.pointerId); });
+cv.addEventListener('pointermove', e => { if (touch && e.pointerId === touch.id){ touch.x = e.clientX; touch.y = e.clientY; } });
+const lift = e => { if (touch && e.pointerId === touch.id) touch = null; };
+cv.addEventListener('pointerup', lift); cv.addEventListener('pointercancel', lift);
+addEventListener('keydown', e => {
+  keys[e.code] = true;
+  if (e.code === 'KeyP' || e.code === 'Escape') togglePause();
+  if (e.code === 'Enter' && !$('overlay').hidden) $('playBtn').click();
+  if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
+});
+addEventListener('keyup', e => { keys[e.code] = false; });
+
+// ---------- update ----------
+function angDiff(a, b){ let d = b - a; while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2; return d; }
+function fire(){
+  const s = 430;
+  shots.push({x: ship.x + Math.cos(ship.a) * 16, y: ship.y + Math.sin(ship.a) * 16, vx: Math.cos(ship.a) * s + ship.vx * .4, vy: Math.sin(ship.a) * s + ship.vy * .4, t: .95});
+  sfx.shot();
+}
+function update(dt){
+  for (const p of parts){ p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= .98; p.vy *= .98; p.t -= dt; }
+  parts = parts.filter(p => p.t > 0);
+  if (msg){ msg.t -= dt; if (msg.t <= 0) msg = null; }
+  if (state !== 'play') return;
+
+  for (const r of rocks){ r.x += r.vx * dt; r.y += r.vy * dt; r.rot += r.spin * dt; wrap(r); }
+  for (const s of shots){ s.x += s.vx * dt; s.y += s.vy * dt; s.t -= dt; wrap(s); }
+  shots = shots.filter(s => s.t > 0);
+
+  if (ship.alive){
+    let wantFire = false, thrust = 0;
+    if (touch){
+      const dx = touch.x - ship.x, dy = touch.y - ship.y, dist = Math.hypot(dx, dy);
+      const target = Math.atan2(dy, dx), d = angDiff(ship.a, target);
+      ship.a += Math.sign(d) * Math.min(Math.abs(d), 7 * dt);
+      thrust = dist > 50 ? Math.min(1, (dist - 50) / 120) : 0;
+      wantFire = true;
+    }
+    if (keys.ArrowLeft || keys.KeyA) ship.a -= 4.5 * dt;
+    if (keys.ArrowRight || keys.KeyD) ship.a += 4.5 * dt;
+    if (keys.ArrowUp || keys.KeyW) thrust = 1;
+    if (keys.Space) wantFire = true;
+    ship.thrust = thrust > 0;
+    ship.vx += Math.cos(ship.a) * 300 * thrust * dt;
+    ship.vy += Math.sin(ship.a) * 300 * thrust * dt;
+    const sp = Math.hypot(ship.vx, ship.vy), max = 260;
+    if (sp > max){ ship.vx *= max / sp; ship.vy *= max / sp; }
+    const drag = Math.pow(0.35, dt);            // gentle slow-down so the ship is easy to control
+    ship.vx *= drag; ship.vy *= drag;
+    ship.x += ship.vx * dt; ship.y += ship.vy * dt; wrap(ship);
+    ship.cool -= dt; if (ship.shield > 0) ship.shield -= dt;
+    if (wantFire && ship.cool <= 0){ fire(); ship.cool = .2; }
+    if (ship.thrust && Math.random() < .7) parts.push({x: ship.x - Math.cos(ship.a) * 12, y: ship.y - Math.sin(ship.a) * 12, vx: -Math.cos(ship.a) * 120 + (Math.random() - .5) * 40, vy: -Math.sin(ship.a) * 120 + (Math.random() - .5) * 40, t: .25, color: '#ffb347'});
+  } else {
+    respawnT -= dt;
+    // come back once the middle is clear of rocks
+    if (respawnT <= 0 && rocks.every(r => Math.hypot(r.x - W / 2, r.y - H / 2) > r.r + 90)){ spawnShip(); }
+  }
+
+  // shots hit rocks
+  for (const s of shots){
+    for (const r of rocks){
+      if (Math.hypot(s.x - r.x, s.y - r.y) < r.r * .9){ s.t = 0; breakRock(r); break; }
+    }
+  }
+  rocks = rocks.filter(r => !r.dead);
+  // ship hits rocks
+  if (ship.alive && ship.shield <= 0){
+    for (const r of rocks){
+      if (Math.hypot(ship.x - r.x, ship.y - r.y) < r.r * .82 + 9){ crash(); breakRock(r); rocks = rocks.filter(q => !q.dead); break; }
+    }
+  }
+  if (!rocks.length && state === 'play'){
+    waveT += dt;
+    if (waveT > 1.2){ waveT = 0; wave++; hud(); sfx.wave(); startWave(); if (ship.alive) ship.shield = 2; }
+  }
+}
+function breakRock(r){
+  r.dead = true; addScore(ROCK[r.size].pts); sfx.boom(r.size);
+  burst(r.x, r.y, '#c8b4ff', 8 + r.size * 4, 90 + r.size * 20);
+  if (r.size > 1) for (let i = 0; i < 2; i++) rocks.push(makeRock(r.size - 1, r.x, r.y));
+}
+function crash(){
+  ship.alive = false; lives--; hud(); sfx.die(); touch = null;
+  try { navigator.vibrate && navigator.vibrate(200); } catch(e){}
+  burst(ship.x, ship.y, '#7df9ff', 40, 200);
+  if (lives <= 0){ state = 'over'; setTimeout(gameOver, 1200); }
+  else respawnT = 1.6;
+}
+function gameOver(){
+  $('ovTitle').textContent = 'Game Over';
+  $('ovText').innerHTML = `You scored <b>${score}</b> and reached wave ${wave}.` + (score >= high && score > 0 ? '<br>✨ New best score! ✨' : '');
+  $('playBtn').textContent = 'Play again';
+  $('overlay').hidden = false;
+}
+function togglePause(){
+  if (state === 'play'){ prevState = state; state = 'paused'; touch = null; $('ovTitle').textContent = 'Paused'; $('ovText').textContent = 'Take a breather.'; $('playBtn').textContent = 'Resume'; $('overlay').hidden = false; }
+  else if (state === 'paused'){ state = prevState; $('overlay').hidden = true; }
+}
+
+// ---------- drawing ----------
+function draw(){
+  const t = performance.now() / 1000;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = '#05060f'; ctx.fillRect(0, 0, W, H);
+  for (const s of stars){ ctx.globalAlpha = .4 + .4 * Math.sin(t * 1.5 + s.tw); ctx.fillStyle = '#cfe8ff'; ctx.fillRect(s.x, s.y, s.s, s.s); }
+  ctx.globalAlpha = 1;
+  ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  // rocks
+  ctx.strokeStyle = '#c8b4ff'; ctx.shadowColor = '#9b7bff'; ctx.shadowBlur = 10; ctx.lineWidth = 2;
+  ctx.fillStyle = 'rgba(120,90,220,.08)';
+  for (const r of rocks){
+    ctx.beginPath();
+    r.shape.forEach((p, i) => { const x = r.x + Math.cos(p.a + r.rot) * p.d, y = r.y + Math.sin(p.a + r.rot) * p.d; i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+  }
+  // shots
+  ctx.shadowColor = '#ffd27a'; ctx.fillStyle = '#fff3c4';
+  for (const s of shots){ ctx.beginPath(); ctx.arc(s.x, s.y, 2.4, 0, Math.PI * 2); ctx.fill(); }
+  // ship
+  if (ship && ship.alive && (ship.shield <= 0 || Math.floor(t * 10) % 2)){
+    ctx.save(); ctx.translate(ship.x, ship.y); ctx.rotate(ship.a);
+    ctx.strokeStyle = '#7df9ff'; ctx.shadowColor = '#3fd0ff'; ctx.shadowBlur = 14; ctx.lineWidth = 2.2;
+    ctx.beginPath(); ctx.moveTo(16, 0); ctx.lineTo(-11, -10); ctx.lineTo(-6, 0); ctx.lineTo(-11, 10); ctx.closePath(); ctx.stroke();
+    if (ship.shield > 0){ ctx.strokeStyle = 'rgba(125,249,255,.35)'; ctx.beginPath(); ctx.arc(0, 0, 22, 0, Math.PI * 2); ctx.stroke(); }
+    ctx.restore();
+  }
+  ctx.shadowBlur = 0;
+  for (const p of parts){ ctx.globalAlpha = Math.min(1, p.t * 2.5); ctx.fillStyle = p.color; ctx.fillRect(p.x - 1.5, p.y - 1.5, 3, 3); }
+  ctx.globalAlpha = 1;
+  // where your finger is
+  if (touch && ship && ship.alive){
+    ctx.strokeStyle = 'rgba(125,249,255,.35)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(touch.x, touch.y, 22, 0, Math.PI * 2); ctx.stroke();
+  }
+  if (msg){
+    ctx.globalAlpha = Math.min(1, msg.t * 2); ctx.fillStyle = '#ffd27a'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.font = '800 30px system-ui,sans-serif'; ctx.shadowColor = '#ff8a3d'; ctx.shadowBlur = 14;
+    ctx.fillText(msg.text, W / 2, H * .3); ctx.shadowBlur = 0; ctx.globalAlpha = 1;
+  }
+}
+
+$('playBtn').addEventListener('click', () => { audio(); if (state === 'paused') togglePause(); else newGame(); });
+$('pauseBtn').addEventListener('click', togglePause);
+$('muteBtn').addEventListener('click', () => { muted = !muted; localStorage.setItem('ad-mute', muted ? '1' : '0'); updateMute(); audio(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && state === 'play') togglePause(); });
+addEventListener('resize', resize);
+
+let last = performance.now();
+function frame(now){
+  const dt = Math.min(.033, (now - last) / 1000); last = now;
+  update(dt); draw();
+  requestAnimationFrame(frame);
+}
+resize(); spawnShip();
+for (let i = 0; i < 5; i++){ rocks.push(makeRock(3 - (i % 3), Math.random() * W, Math.random() * H, .6)); }  // drifting rocks behind the title
+ship.alive = false;
+updateMute(); hud();
+// let the title-screen rocks drift
+(function titleDrift(){ if (state === 'title'){ for (const r of rocks){ r.x += r.vx / 60; r.y += r.vy / 60; r.rot += r.spin / 60; wrap(r); } requestAnimationFrame(titleDrift); } })();
+requestAnimationFrame(frame);
+window.__ad = { get state(){ return state; }, get rocks(){ return rocks; }, get ship(){ return ship; }, get wave(){ return wave; }, get score(){ return score; }, newGame };
+}
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')){
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+</script>
+</body>
+</html>
