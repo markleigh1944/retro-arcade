@@ -1,7 +1,7 @@
 // Offline support. Always try the internet first so updates show up straight away;
 // fall back to the saved copy when offline (or if the network takes more than 4 seconds).
-const CACHE = 'retro-arcade-v10';
-const ASSETS = ['./', './index.html', './firefly.html', './adventure.html', './adventure-gen.js', './swarm.html', './wordsearch.html', './bricks.html', './asteroids.html', './icons/swarm-192.png', './manifest.webmanifest',
+const CACHE = 'retro-arcade-v11';
+const ASSETS = ['./', './index.html', './firefly.html', './adventure.html', './adventure-gen.js', './swarm.html', './wordsearch.html', './bricks.html', './asteroids.html', './pinball.html', './icons/swarm-192.png', './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS.map(u => new Request(u, {cache: 'reload'})))).then(() => self.skipWaiting()));

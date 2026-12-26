@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Retro Arcade">
 <title>Retro Arcade</title>
-<meta name="claude:search" content="A menu screen for a small retro game collection with six games: a maze-chase arcade game, an 80s-style text adventure, a space shooter, a daily word search, a brick breaker and an asteroid shooter. Tap a card to play. Dark purple arcade look, installable on a phone home screen.">
+<meta name="claude:search" content="A menu screen for a small retro game collection with six games: a maze-chase arcade game, an 80s-style text adventure, a space shooter, a daily word search, a brick breaker, an asteroid shooter and a pinball table. Tap a card to play. Dark purple arcade look, installable on a phone home screen.">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -41,12 +41,14 @@
   .nb .art b{position:absolute;left:30%;right:30%;bottom:9px;height:5px;border-radius:3px;background:#9ffcff}
   .ad{background:linear-gradient(135deg,#7a3a10,#2a1206)}
   .ad .art{background:#05060f;color:#7df9ff;display:grid;place-items:center;font-size:17px;letter-spacing:2px;text-shadow:0 0 8px #3fd0ff}
+  .pb{background:linear-gradient(135deg,#3a1a6e,#120a30)}
+  .pb .art{background:radial-gradient(circle at 50% 30%,#3b2380,#0d0a2a)}
   .tip{max-width:440px;font-size:13px;opacity:.65;text-align:center;line-height:1.5;margin-top:10px}
 </style>
 </head>
 <body>
   <h1>Retro Arcade</h1>
-  <p class="sub">Six little games for your pocket</p>
+  <p class="sub">Seven little games for your pocket</p>
   <a class="card ff" href="firefly.html">
     <div class="art"></div>
     <div><h2>Firefly Frenzy</h2><p>Maze-chase action. Gather every glow-orb, dodge the beetles, and turn the tables with a moonflower.</p></div>
@@ -71,8 +73,15 @@
     <div class="art">◇ ▲ ◇</div>
     <div><h2>Asteroid Drift</h2><p>Slide your finger to move the ship. It aims and fires by itself as you smash drifting space rocks.</p></div>
   </a>
+  <a class="card pb" href="pinball.html">
+    <div class="art"><svg viewBox="0 0 76 76" width="76" height="76"><defs><radialGradient id="pbg" cx="40%" cy="35%"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#8fa4c4"/></radialGradient></defs>
+      <circle cx="24" cy="24" r="9" fill="#ff9d2f"/><circle cx="24" cy="24" r="5" fill="#ffd27a"/><circle cx="52" cy="30" r="9" fill="#ff9d2f"/><circle cx="52" cy="30" r="5" fill="#ffd27a"/>
+      <path d="M14 58 L32 64" stroke="#7df9ff" stroke-width="7" stroke-linecap="round"/><path d="M62 58 L44 52" stroke="#7df9ff" stroke-width="7" stroke-linecap="round"/>
+      <circle cx="40" cy="44" r="5.5" fill="url(#pbg)"/></svg></div>
+    <div><h2>Starfall Pinball</h2><p>A neon space pinball table. Tap to flip, light the star lanes and hit the black hole three times for multiball.</p></div>
+  </a>
   <p class="tip">Install it like an app. On iPhone, tap <b>Share → Add to Home Screen</b> in Safari. On Android, tap <b>⋮ → Add to Home screen</b> (or <b>Install app</b>) in Chrome. All the games then work offline.</p>
-  <p class="tip" style="opacity:.5;font-size:12px">Version 10</p>
+  <p class="tip" style="opacity:.5;font-size:12px">Version 11</p>
 <script>
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')){
   navigator.serviceWorker.register('sw.js').catch(() => {});
