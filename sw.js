@@ -1,6 +1,6 @@
 // Offline support. Always try the internet first so updates show up straight away;
 // fall back to the saved copy when offline (or if the network takes more than 4 seconds).
-const CACHE = 'retro-arcade-v11';
+const CACHE = 'retro-arcade-v12';
 const ASSETS = ['./', './index.html', './firefly.html', './adventure.html', './adventure-gen.js', './swarm.html', './wordsearch.html', './bricks.html', './asteroids.html', './pinball.html', './icons/swarm-192.png', './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
 self.addEventListener('install', e => {

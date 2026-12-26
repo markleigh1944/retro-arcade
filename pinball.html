@@ -57,6 +57,8 @@
     <li>⭐ Light all 3 star lanes to raise your multiplier</li>
     <li>☄️ Knock down 3 comets to relight the ball saver</li>
     <li>🕳️ Hit the black hole 3 times for <b>MULTIBALL</b></li>
+    <li>🪐 Finish 6 missions to set off a <b>SUPERNOVA</b></li>
+    <li>🎯 Let go in the white band for a <b>SKILL SHOT</b></li>
   </ul>
   <button id="playBtn">Play</button>
   <a href="index.html">◀ Arcade menu</a>
@@ -87,6 +89,18 @@ const bumpers = [{x: 115, y: 245, r: 21}, {x: 255, y: 245, r: 21}, {x: 185, y: 3
 const lanes = [{x: 115, on: false, f: 0}, {x: 185, on: false, f: 0}, {x: 255, on: false, f: 0}];
 const targets = [384, 414, 444].map(y => ({x: 343, y, h: 26, up: true, f: 0}));   // comet drop targets on the right wall
 const SAUCER = {x: 52, y: 360, r: 13};
+const MOON = {x: 185, y: 192, r: 10, f: 0};       // small round target between the top bumpers
+// Missions are played in order. Each one finished lights a planet; all six start a Supernova.
+const MISSIONS = [
+  {id: 'bump',   text: 'Hit the bumpers',          n: 10},
+  {id: 'lanes',  text: 'Light all 3 star lanes',   n: 1},
+  {id: 'moon',   text: 'Hit the moon',             n: 3},
+  {id: 'comets', text: 'Knock down all 3 comets',  n: 1},
+  {id: 'sling',  text: 'Hit the slingshots',       n: 8},
+  {id: 'hole',   text: 'Get caught in the black hole', n: 1},
+];
+const PLANET_COLORS = ['#ff9d5c', '#ffd84a', '#7dff7a', '#4fe3ff', '#7d8bff', '#ff6bd6'];
+const RANKS = [[0, 'Cadet'], [2, 'Pilot'], [4, 'Navigator'], [6, 'Captain'], [9, 'Commander'], [12, 'Admiral']];
 const flippers = [
   {px: 105, py: 630, len: 66, rest: 0.52, up: -0.42, a: 0.52, w: 0, side: 'L'},
   {px: 265, py: 630, len: 66, rest: Math.PI - 0.52, up: Math.PI + 0.42, a: Math.PI - 0.52, w: 0, side: 'R'},
@@ -98,6 +112,8 @@ let state = 'title', prevState = null;
 let score = 0, high = +(localStorage.getItem('sp-high') || 0), ballNo = 1, mult = 1, locks = 0, multiball = false;
 let balls = [], ball = null, waiting = true, charge = 0, charging = false, saveT = 0;
 let msg = null, pops = [], parts = [], shake = 0, acc = 0, saucerCD = 0;
+let mIndex = 0, mProg = 0, round = 1, missionsDone = 0, superT = 0, extraLit = false, extraUsed = false;
+let chargeDir = 1, skillLo = .6, extraBalls = 0, targetsT = 0, lanesT = 0;
 const press = {L: false, R: false};
 
 // ---------- sound ----------
@@ -130,17 +146,40 @@ function gravity(){ return 680 * (1 + Math.min(0.3, Math.floor(score / 25000) * 
 
 // ---------- game flow ----------
 const mkBall = (x, y, vx = 0, vy = 0) => ({x, y, vx, vy, held: false, holdT: 0, stillT: 0, trail: []});
-function newBall(){ balls = [mkBall(365, 694)]; waiting = true; charge = 0; charging = false; }
+function newBall(){ balls = [mkBall(365, 694)]; waiting = true; charge = 0; chargeDir = 1; charging = false; skillLo = .45 + Math.random() * .4; }
 function newGame(){
   score = 0; ballNo = 1; mult = 1; locks = 0; multiball = false; pops = []; parts = [];
+  mIndex = 0; mProg = 0; round = 1; missionsDone = 0; superT = 0; extraLit = false; extraUsed = false; extraBalls = 0; targetsT = 0; lanesT = 0;
   lanes.forEach(l => l.on = false); targets.forEach(t => t.up = true);
   newBall(); state = 'play'; hud(); $('overlay').hidden = true;
-  say('Hold, then let go to launch', 3);
+  say('Let go in the white box: SKILL SHOT', 3.5);
 }
-function hud(){ $('score').textContent = score.toLocaleString(); $('high').textContent = high.toLocaleString(); $('ballNo').textContent = Math.min(ballNo, 3); }
+function hud(){ $('score').textContent = score.toLocaleString(); $('high').textContent = high.toLocaleString(); $('ballNo').textContent = Math.min(ballNo, 3) + (extraBalls ? ' +' + extraBalls : ''); }
 function say(text, t = 1.8, big = false){ msg = {text, t, max: t, big}; }
+function need(){ const m = MISSIONS[mIndex]; return m.n === 1 ? 1 : Math.ceil(m.n * (1 + .5 * (round - 1))); }
+function rank(){ let r = RANKS[0][1]; for (const [n, name] of RANKS) if (missionsDone >= n) r = name; return r; }
+// count progress toward the current mission
+function progress(id){
+  if (superT > 0 || MISSIONS[mIndex].id !== id) return;
+  mProg++;
+  if (mProg < need()) return;
+  missionsDone++;
+  const bonus = 10000 * (mIndex + 1) * round;
+  add(bonus, undefined, undefined, true); sfx.big(); shake = .25;
+  sparks(185 - 45 + mIndex * 18, 160, PLANET_COLORS[mIndex], 18, 160);
+  mIndex++; mProg = 0;
+  if (missionsDone === 3 && !extraUsed){ extraLit = true; say('Mission complete! Extra ball lit at the black hole', 2.6, true); }
+  else if (mIndex < MISSIONS.length) say(`Mission complete! +${bonus.toLocaleString()}`, 2.2, true);
+  if (mIndex >= MISSIONS.length) supernova();
+}
+function supernova(){
+  superT = 30; saveT = Math.max(saveT, 30); round++;
+  say('SUPERNOVA! Triple points!', 3, true); shake = .6;
+  for (let i = 0; i < 6; i++) setTimeout(() => { sparks(60 + Math.random() * 250, 120 + Math.random() * 400, PLANET_COLORS[i], 26, 260); sfx.bump(); }, i * 180);
+  try { navigator.vibrate && navigator.vibrate([80, 50, 80, 50, 160]); } catch(e){}
+}
 function add(n, x, y, flat = false){
-  if (!flat) n *= mult * (multiball ? 2 : 1);
+  if (!flat) n *= mult * (multiball ? 2 : 1) * (superT > 0 ? 3 : 1);
   score += n;
   if (score > high){ high = score; localStorage.setItem('sp-high', high); }
   if (x !== undefined) pops.push({x, y, text: '+' + n.toLocaleString(), t: .9});
@@ -152,7 +191,9 @@ function sparks(x, y, color, n = 12, sp = 220){
 function launch(){
   const b = balls[0], p = Math.max(0.35, charge);
   b.vy = -(1050 + 900 * p); b.vx = 0;
+  const skill = charge >= skillLo && charge <= skillLo + .12;
   waiting = false; charging = false; charge = 0;
+  if (skill){ add(5000 * round, 365, 600, true); say('SKILL SHOT!', 1.8, true); sfx.big(); }
   saveT = 10;                                      // ball saver: a drain in the next 10 seconds gives the ball back
   sfx.launch();
 }
@@ -171,6 +212,7 @@ function lose(b){
   }
   if (balls.length){ if (balls.length === 1 && multiball){ multiball = false; say('Multiball over', 1.5); } return; }
   multiball = false; sfx.drain(); try { navigator.vibrate && navigator.vibrate(120); } catch(e){}
+  if (extraBalls > 0){ extraBalls--; hud(); mult = 1; say('Extra ball! Shoot again', 2); newBall(); return; }
   ballNo++; hud();
   if (ballNo > 3){ state = 'over'; setTimeout(gameOver, 900); return; }
   mult = 1; lanes.forEach(l => l.on = false);
@@ -178,8 +220,9 @@ function lose(b){
   newBall();
 }
 function gameOver(){
+  if (state !== 'over') return;
   $('ovTitle').textContent = 'Game Over';
-  $('ovText').innerHTML = `You scored <b>${score.toLocaleString()}</b>.` + (score >= high && score > 0 ? '<br>✨ New best score! ✨' : '');
+  $('ovText').innerHTML = `You scored <b>${score.toLocaleString()}</b>.<br>Missions completed: <b>${missionsDone}</b> · Rank: <b>${rank()}</b>` + (score >= high && score > 0 ? '<br>✨ New best score! ✨' : '');
   $('ovList').hidden = true;
   $('playBtn').textContent = 'Play again';
   $('overlay').hidden = false;
@@ -218,6 +261,8 @@ function step(dt){
   }
   if (saveT > 0 && !waiting) saveT -= dt;
   if (saucerCD > 0) saucerCD -= dt;
+  if (targetsT > 0 && (targetsT -= dt) <= 0) targets.forEach(q => { q.up = true; q.f = .4; });
+  if (lanesT > 0 && (lanesT -= dt) <= 0) lanes.forEach(q => q.on = false);
   for (const b of balls.slice()){ ball = b; stepBall(dt); }
 }
 function stepBall(dt){
@@ -236,7 +281,7 @@ function stepBall(dt){
     const [cx, cy] = closest(ax, ay, bx, by, ball.x, ball.y), n = contact(cx, cy, 0);
     if (!n) continue;
     const hit = bounce(n, kind === 'sling' ? 0.2 : 0.45);
-    if (kind === 'sling' && hit > 40){ kick(n, 560); add(10, ball.x, ball.y - 14); sfx.sling(); sparks(ball.x, ball.y, '#ff8ae2', 6, 140); }
+    if (kind === 'sling' && hit > 40){ kick(n, 560); add(10, ball.x, ball.y - 14); sfx.sling(); progress('sling'); sparks(ball.x, ball.y, '#ff8ae2', 6, 140); }
   }
   if (ball.vy > 0){                                // one-way gate: only blocks the ball on its way down
     const [cx, cy] = closest(...GATE, ball.x, ball.y), n = contact(cx, cy, 0);
@@ -246,7 +291,7 @@ function stepBall(dt){
     const n = contact(b.x, b.y, b.r);
     if (!n) continue;
     bounce(n, 0.4); kick(n, 620);
-    b.lit = .18; b.ring = .35; add(100, b.x, b.y - 32); sfx.bump(); sparks(ball.x - n[0] * BR, ball.y - n[1] * BR, '#ffd27a', 8, 180);
+    b.lit = .18; b.ring = .35; add(100, b.x, b.y - 32); sfx.bump(); progress('bump'); sparks(ball.x - n[0] * BR, ball.y - n[1] * BR, '#ffd27a', 8, 180);
   }
   for (const t of targets){
     if (!t.up) continue;
@@ -255,10 +300,15 @@ function stepBall(dt){
     bounce(n, 0.35);
     t.up = false; t.f = .4; add(750, t.x - 30, t.y + 10); sfx.target(); sparks(t.x, t.y + t.h / 2, '#7df9ff', 10, 160);
     if (targets.every(q => !q.up)){
+      progress('comets');
       add(10000, undefined, undefined, true); saveT = Math.max(saveT, 15); sfx.big(); shake = .25;
       say('Comets cleared! Ball saver on', 2.2);
-      setTimeout(() => targets.forEach(q => { q.up = true; q.f = .4; }), 1500);
+      targetsT = 1.5;
     }
+  }
+  {
+    const n = contact(MOON.x, MOON.y, MOON.r);
+    if (n && bounce(n, .55) > 60){ MOON.f = .3; add(1000, MOON.x, MOON.y - 22); sfx.target(); sparks(MOON.x, MOON.y, '#e8ecff', 10, 150); progress('moon'); }
   }
   for (const f of flippers){
     const tx = f.px + Math.cos(f.a) * f.len, ty = f.py + Math.sin(f.a) * f.len;
@@ -272,9 +322,10 @@ function stepBall(dt){
     for (const l of lanes) if (Math.abs(ball.x - l.x) < 30 && !l.on){
       l.on = true; l.f = .5; add(500, l.x, 122); sfx.lane(); sparks(l.x, 92, '#ffd84a', 10, 150);
       if (lanes.every(q => q.on)){
+        progress('lanes');
         mult = Math.min(5, mult + 1); add(5000, undefined, undefined, true); sfx.big(); shake = .2;
         say(`Multiplier x${mult}!`, 2, true);
-        setTimeout(() => lanes.forEach(q => q.on = false), 900);
+        lanesT = .9;
       }
     }
   }
@@ -282,6 +333,8 @@ function stepBall(dt){
   if (saucerCD <= 0 && !balls.some(q => q.held) && Math.hypot(ball.x - SAUCER.x, ball.y - SAUCER.y) < SAUCER.r && Math.hypot(ball.vx, ball.vy) < 1100){
     ball.held = true; ball.x = SAUCER.x; ball.y = SAUCER.y; ball.vx = ball.vy = 0; ball.holdT = 1.1;
     sparks(SAUCER.x, SAUCER.y, '#c08bff', 16, 120); sfx.saucer();
+    progress('hole');
+    if (extraLit){ extraLit = false; extraUsed = true; extraBalls++; hud(); say('EXTRA BALL!', 2.2, true); }
     if (multiball){ add(25000, SAUCER.x + 40, SAUCER.y - 24, true); say('JACKPOT!', 2, true); shake = .35; }
     else {
       add(2000, SAUCER.x + 34, SAUCER.y - 22); locks++;
@@ -308,9 +361,10 @@ function update(dt){
   for (const p of parts){ p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= .96; p.vy *= .96; p.t -= dt; }
   parts = parts.filter(p => p.t > 0);
   if (msg){ msg.t -= dt; if (msg.t <= 0) msg = null; }
-  shake = Math.max(0, shake - dt);
+  shake = Math.max(0, shake - dt); MOON.f = Math.max(0, MOON.f - dt);
+  if (superT > 0 && state === 'play'){ superT -= dt; if (superT <= 0){ superT = 0; mIndex = 0; mProg = 0; say('Supernova over. New missions!', 2.2); } }
   if (state !== 'play') return;
-  if (charging) charge = Math.min(1, charge + dt * 1.1);
+  if (charging){ charge += chargeDir * dt * 1.1; if (charge >= 1){ charge = 1; chargeDir = -1; } if (charge <= 0){ charge = 0; chargeDir = 1; } }   // the meter rises and falls
   acc += dt; let n = 0;                            // fixed small physics steps keep the ball from passing through things
   while (acc >= STEP && n < 40){ step(STEP); acc -= STEP; n++; if (state !== 'play') break; }
   if (n >= 40) acc = 0;
@@ -427,6 +481,42 @@ function draw(){
   ctx.drawImage(sprite('table', W, H, drawTable), 0, 0, W, H);
   // star lanes
   for (const l of lanes){ ctx.fillStyle = l.on ? (l.f > 0 ? '#ffffff' : '#ffd84a') : 'rgba(255,216,74,.2)'; star(l.x, 92, 10, 4.5); }
+  // supernova: the whole table glows and shifts colour
+  if (superT > 0){ ctx.globalAlpha = .12 + .06 * Math.sin(t * 6); ctx.fillStyle = `hsl(${(t * 120) % 360},100%,60%)`; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
+  // mission display and planets
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  if (state !== 'title'){
+    ctx.font = '800 10.5px system-ui,sans-serif';
+    if (superT > 0){ ctx.fillStyle = blink ? '#ffffff' : '#ffd84a'; ctx.fillText(`SUPERNOVA ×3  ·  ${Math.ceil(superT)}s`, 185, 136); }
+    else { const m = MISSIONS[mIndex]; ctx.fillStyle = '#ffd84a'; ctx.fillText(`MISSION ${mIndex + 1}: ${m.text.toUpperCase()}` + (need() > 1 ? `  ${mProg}/${need()}` : ''), 185, 136); }
+  }
+  for (let i = 0; i < 6; i++){
+    const done = superT > 0 || i < mIndex, x = 140 + i * 18;
+    ctx.fillStyle = done ? PLANET_COLORS[i] : 'rgba(255,255,255,.12)';
+    ctx.beginPath(); ctx.arc(x, 156, 5.5, 0, Math.PI * 2); ctx.fill();
+    if (i === mIndex && superT <= 0 && blink){ ctx.strokeStyle = PLANET_COLORS[i]; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x, 156, 8, 0, Math.PI * 2); ctx.stroke(); }
+  }
+  // the moon
+  ctx.drawImage(sprite('moon' + (MOON.f > 0), 40, 40, (g, k) => {
+    g.translate(20, 20); g.shadowColor = '#cfd8ff'; g.shadowBlur = (MOON.f > 0 ? 16 : 8) * k;
+    const mg = g.createRadialGradient(-3, -4, 1, 0, 0, 10); mg.addColorStop(0, '#ffffff'); mg.addColorStop(1, MOON.f > 0 ? '#ffffff' : '#9aa6c8');
+    g.fillStyle = mg; g.beginPath(); g.arc(0, 0, 10, 0, Math.PI * 2); g.fill(); g.shadowBlur = 0;
+    g.fillStyle = 'rgba(80,90,130,.45)'; for (const [cx, cy, r] of [[-3, 2, 2.5], [3, -3, 1.8], [4, 4, 1.4]]){ g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2); g.fill(); }
+  }), MOON.x - 20, MOON.y - 20, 40, 40);
+  // a pulsing ring around whatever the current mission needs you to hit
+  if (state === 'play' && superT <= 0){
+    const id = MISSIONS[mIndex].id, pr = 4 + 3 * Math.sin(t * 5);
+    ctx.strokeStyle = PLANET_COLORS[mIndex]; ctx.lineWidth = 2; ctx.globalAlpha = .75;
+    const ring = (x, y, r) => { ctx.beginPath(); ctx.arc(x, y, r + pr, 0, Math.PI * 2); ctx.stroke(); };
+    if (id === 'bump') for (const b of bumpers) ring(b.x, b.y, 24);
+    if (id === 'moon') ring(MOON.x, MOON.y, 13);
+    if (id === 'hole') ring(SAUCER.x, SAUCER.y, 18);
+    if (id === 'comets'){ ctx.strokeRect(333 - pr, 380 - pr, 22 + pr * 2, 94 + pr * 2); }
+    if (id === 'lanes') for (const l of lanes) if (!l.on) ring(l.x, 92, 11);
+    if (id === 'sling'){ ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(70, 450); ctx.lineTo(108, 560); ctx.moveTo(300, 450); ctx.lineTo(262, 560); ctx.stroke(); }
+    ctx.globalAlpha = 1;
+  }
+  if (extraLit && blink){ ctx.fillStyle = '#7dff7a'; ctx.font = '900 10px system-ui,sans-serif'; ctx.fillText('EXTRA BALL', SAUCER.x + 6, SAUCER.y - 30); }
   // goal arrows: the next thing to aim for blinks
   arrow(92, 395, Math.PI * .85, multiball ? blink : locks > 0 && blink);
   arrow(302, 427, 0, targets.some(q => !q.up) && blink);
@@ -464,6 +554,7 @@ function draw(){
     ctx.fillStyle = 'rgba(255,255,255,.12)'; ctx.fillRect(386, 520, 8, 180);
     const mg = ctx.createLinearGradient(0, 700, 0, 520); mg.addColorStop(0, '#7dff7a'); mg.addColorStop(.6, '#ffd84a'); mg.addColorStop(1, '#ff5f5f');
     ctx.fillStyle = mg; ctx.fillRect(386, 700 - 180 * charge, 8, 180 * charge);
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.5; ctx.strokeRect(384, 700 - 180 * (skillLo + .12), 12, 180 * .12);
   }
   // sparks
   for (const p of parts){ ctx.globalAlpha = Math.min(1, p.t * 3); ctx.fillStyle = p.color; ctx.fillRect(p.x - 1.5, p.y - 1.5, 3, 3); }
@@ -483,12 +574,13 @@ function draw(){
   ctx.globalAlpha = 1;
   // multiplier
   ctx.font = '900 15px system-ui,sans-serif'; ctx.fillStyle = mult > 1 ? '#ffd84a' : 'rgba(255,255,255,.35)';
-  ctx.fillText('x' + mult + (multiball ? ' ×2' : ''), 185, 392);
+  ctx.fillText('x' + mult + (multiball ? ' ×2' : '') + (superT > 0 ? ' ×3' : ''), 185, 392);
   // message banner
   if (msg){
     const a = Math.min(1, msg.t * 3, (msg.max - msg.t) * 6 + .2);
     ctx.globalAlpha = a;
-    ctx.font = `900 ${msg.big ? 28 : 17}px system-ui,sans-serif`;
+    let fs = msg.big ? 28 : 17;
+    do { ctx.font = `900 ${fs}px system-ui,sans-serif`; fs--; } while (ctx.measureText(msg.text).width > 320 && fs > 9);   // shrink long messages to fit
     const w = ctx.measureText(msg.text).width + 30, hgt = msg.big ? 46 : 34;
     ctx.fillStyle = 'rgba(10,6,30,.75)'; ctx.beginPath(); ctx.roundRect ? ctx.roundRect(185 - w / 2, 520 - hgt / 2, w, hgt, 12) : ctx.rect(185 - w / 2, 520 - hgt / 2, w, hgt); ctx.fill();
     ctx.strokeStyle = msg.big ? '#ffd84a' : 'rgba(169,155,255,.7)'; ctx.lineWidth = 2; ctx.stroke();
@@ -560,7 +652,7 @@ function frame(now){
 newBall(); updateMute(); hud(); resize();
 requestAnimationFrame(frame);
 window.__sp = { get state(){ return state; }, get ball(){ return balls[0]; }, get balls(){ return balls; }, get waiting(){ return waiting; }, get score(){ return score; },
-  get ballNo(){ return ballNo; }, get locks(){ return locks; }, get multiball(){ return multiball; }, targets,
+  get ballNo(){ return ballNo; }, get locks(){ return locks; }, get missionsDone(){ return missionsDone; }, get mIndex(){ return mIndex; }, get superT(){ return superT; }, get skillLo(){ return skillLo; }, get extraUsed(){ return extraUsed; }, get multiball(){ return multiball; }, targets,
   press, flippers, newGame, launchWith(p){ charge = p; launch(); }, step, set saveT(v){ saveT = v; } };
 }
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')){
