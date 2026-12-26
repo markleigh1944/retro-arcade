@@ -354,7 +354,7 @@ document.addEventListener('pointerdown', e => {
 });
 document.addEventListener('pointermove', e => {
   if (!dragging || !paddle) return;
-  const x = toWorldX(e); paddle.x += (x - lastX) * 1.15; lastX = x;
+  const x = toWorldX(e); paddle.x += x - lastX; lastX = x;   // paddle moves exactly with your finger
 });
 document.addEventListener('pointerup', () => {
   if (dragging && performance.now() - downAt < 250 && state === 'play' && balls.some(b => b.stuck)) launch();
