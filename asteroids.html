@@ -58,10 +58,11 @@
 {
 'use strict';
 const $ = id => document.getElementById(id);
-const cv = $('c'), ctx = cv.getContext('2d');
+const cv = $('c'), ctx = cv.getContext('2d', {alpha: false});
 let W = 0, H = 0, dpr = 1;
 let state = 'title', prevState = null;
 let score = 0, high = +(localStorage.getItem('ad-high') || 0), lives = 3, wave = 1, nextLife = 10000;
+let starCanvas = null;
 let ship, rocks = [], shots = [], parts = [], stars = [], msg = null, waveT = 0, respawnT = 0;
 const ROCK = {3: {r: 46, pts: 20}, 2: {r: 26, pts: 50}, 1: {r: 14, pts: 100}};
 
@@ -92,10 +93,16 @@ function rockSpeed(){ return Math.min(2.1, 0.75 + (wave - 1) * 0.12); }
 
 // ---------- setup ----------
 function resize(){
-  dpr = Math.min(window.devicePixelRatio || 1, 2.5);
-  W = innerWidth; H = innerHeight;
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  // use the canvas's real on-screen size so touches line up exactly with the picture
+  W = cv.clientWidth || innerWidth; H = cv.clientHeight || innerHeight;
   cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
-  stars = Array.from({length: Math.round(W * H / 5000)}, () => ({x: Math.random() * W, y: Math.random() * H, s: Math.random() * 1.4 + .3, tw: Math.random() * 6}));
+  stars = Array.from({length: Math.round(W * H / 5000)}, () => ({x: Math.random() * W, y: Math.random() * H, s: Math.random() * 1.4 + .3}));
+  // the star field is drawn once into its own image and reused every frame
+  starCanvas = document.createElement('canvas'); starCanvas.width = cv.width; starCanvas.height = cv.height;
+  const g = starCanvas.getContext('2d'); g.scale(dpr, dpr);
+  g.fillStyle = '#05060f'; g.fillRect(0, 0, W, H); g.fillStyle = '#cfe8ff';
+  for (const st of stars){ g.globalAlpha = .3 + Math.random() * .55; g.fillRect(st.x, st.y, st.s, st.s); }
 }
 function makeRock(size, x, y, speedMul = 1){
   const r = ROCK[size].r, a = Math.random() * Math.PI * 2, sp = (28 + Math.random() * 30) * rockSpeed() * speedMul * (1 + (3 - size) * .35);
@@ -160,9 +167,10 @@ function update(dt){
   for (const p of parts){ p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= .98; p.vy *= .98; p.t -= dt; }
   parts = parts.filter(p => p.t > 0);
   if (msg){ msg.t -= dt; if (msg.t <= 0) msg = null; }
+  if (state === 'paused') return;
+  for (const r of rocks){ r.x += r.vx * dt; r.y += r.vy * dt; r.rot += r.spin * dt; wrap(r); }
   if (state !== 'play') return;
 
-  for (const r of rocks){ r.x += r.vx * dt; r.y += r.vy * dt; r.rot += r.spin * dt; wrap(r); }
   for (const s of shots){ s.x += s.vx * dt; s.y += s.vy * dt; s.t -= dt; wrap(s); }
   shots = shots.filter(s => s.t > 0);
 
@@ -171,8 +179,14 @@ function update(dt){
     if (touch){
       const dx = touch.x - ship.x, dy = touch.y - ship.y, dist = Math.hypot(dx, dy);
       const target = Math.atan2(dy, dx), d = angDiff(ship.a, target);
-      ship.a += Math.sign(d) * Math.min(Math.abs(d), 7 * dt);
-      thrust = dist > 50 ? Math.min(1, (dist - 50) / 120) : 0;
+      // Once the ship reaches your finger it settles and stops turning, until you move your finger well away.
+      if (dist < 50) ship.arrived = true; else if (dist > 100) ship.arrived = false;
+      if (!ship.arrived){
+        ship.a += Math.sign(d) * Math.min(Math.abs(d), 6 * dt);
+        thrust = Math.abs(d) < 1.2 ? Math.min(1, (dist - 50) / 150) : 0;
+      } else {
+        const brake = Math.pow(0.04, dt); ship.vx *= brake; ship.vy *= brake;
+      }
       wantFire = true;
     }
     if (keys.ArrowLeft || keys.KeyA) ship.a -= 4.5 * dt;
@@ -220,7 +234,7 @@ function breakRock(r){
   if (r.size > 1) for (let i = 0; i < 2; i++) rocks.push(makeRock(r.size - 1, r.x, r.y));
 }
 function crash(){
-  ship.alive = false; lives--; hud(); sfx.die(); touch = null;
+  ship.alive = false; lives--; hud(); sfx.die();
   try { navigator.vibrate && navigator.vibrate(200); } catch(e){}
   burst(ship.x, ship.y, '#7df9ff', 40, 200);
   if (lives <= 0){ state = 'over'; setTimeout(gameOver, 1200); }
@@ -238,33 +252,45 @@ function togglePause(){
 }
 
 // ---------- drawing ----------
+// Glow is faked with a wide faint line under a thin bright one, and all rocks share one path.
+// (Live blur glow on a full-screen canvas was far too slow on phones and made the game stutter.)
+function glowStroke(color, glow, width){
+  ctx.strokeStyle = glow; ctx.lineWidth = width * 3.5; ctx.globalAlpha = .2; ctx.stroke();
+  ctx.globalAlpha = 1; ctx.strokeStyle = color; ctx.lineWidth = width; ctx.stroke();
+}
 function draw(){
   const t = performance.now() / 1000;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.drawImage(starCanvas, 0, 0);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.fillStyle = '#05060f'; ctx.fillRect(0, 0, W, H);
-  for (const s of stars){ ctx.globalAlpha = .4 + .4 * Math.sin(t * 1.5 + s.tw); ctx.fillStyle = '#cfe8ff'; ctx.fillRect(s.x, s.y, s.s, s.s); }
-  ctx.globalAlpha = 1;
   ctx.lineJoin = 'round'; ctx.lineCap = 'round';
   // rocks
-  ctx.strokeStyle = '#c8b4ff'; ctx.shadowColor = '#9b7bff'; ctx.shadowBlur = 10; ctx.lineWidth = 2;
-  ctx.fillStyle = 'rgba(120,90,220,.08)';
-  for (const r of rocks){
+  if (rocks.length){
     ctx.beginPath();
-    r.shape.forEach((p, i) => { const x = r.x + Math.cos(p.a + r.rot) * p.d, y = r.y + Math.sin(p.a + r.rot) * p.d; i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
-    ctx.closePath(); ctx.fill(); ctx.stroke();
+    for (const r of rocks){
+      r.shape.forEach((p, i) => { const x = r.x + Math.cos(p.a + r.rot) * p.d, y = r.y + Math.sin(p.a + r.rot) * p.d; i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+      ctx.closePath();
+    }
+    ctx.fillStyle = 'rgba(120,90,220,.1)'; ctx.fill();
+    glowStroke('#c8b4ff', '#9b7bff', 2);
   }
   // shots
-  ctx.shadowColor = '#ffd27a'; ctx.fillStyle = '#fff3c4';
-  for (const s of shots){ ctx.beginPath(); ctx.arc(s.x, s.y, 2.4, 0, Math.PI * 2); ctx.fill(); }
+  if (shots.length){
+    ctx.fillStyle = 'rgba(255,190,90,.3)'; ctx.beginPath();
+    for (const s of shots){ ctx.moveTo(s.x + 5, s.y); ctx.arc(s.x, s.y, 5, 0, Math.PI * 2); }
+    ctx.fill();
+    ctx.fillStyle = '#fff3c4'; ctx.beginPath();
+    for (const s of shots){ ctx.moveTo(s.x + 2.4, s.y); ctx.arc(s.x, s.y, 2.4, 0, Math.PI * 2); }
+    ctx.fill();
+  }
   // ship
   if (ship && ship.alive && (ship.shield <= 0 || Math.floor(t * 10) % 2)){
     ctx.save(); ctx.translate(ship.x, ship.y); ctx.rotate(ship.a);
-    ctx.strokeStyle = '#7df9ff'; ctx.shadowColor = '#3fd0ff'; ctx.shadowBlur = 14; ctx.lineWidth = 2.2;
-    ctx.beginPath(); ctx.moveTo(16, 0); ctx.lineTo(-11, -10); ctx.lineTo(-6, 0); ctx.lineTo(-11, 10); ctx.closePath(); ctx.stroke();
-    if (ship.shield > 0){ ctx.strokeStyle = 'rgba(125,249,255,.35)'; ctx.beginPath(); ctx.arc(0, 0, 22, 0, Math.PI * 2); ctx.stroke(); }
+    ctx.beginPath(); ctx.moveTo(16, 0); ctx.lineTo(-11, -10); ctx.lineTo(-6, 0); ctx.lineTo(-11, 10); ctx.closePath();
+    glowStroke('#7df9ff', '#3fd0ff', 2.2);
+    if (ship.shield > 0){ ctx.strokeStyle = 'rgba(125,249,255,.35)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(0, 0, 22, 0, Math.PI * 2); ctx.stroke(); }
     ctx.restore();
   }
-  ctx.shadowBlur = 0;
   for (const p of parts){ ctx.globalAlpha = Math.min(1, p.t * 2.5); ctx.fillStyle = p.color; ctx.fillRect(p.x - 1.5, p.y - 1.5, 3, 3); }
   ctx.globalAlpha = 1;
   // where your finger is
@@ -274,8 +300,8 @@ function draw(){
   }
   if (msg){
     ctx.globalAlpha = Math.min(1, msg.t * 2); ctx.fillStyle = '#ffd27a'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.font = '800 30px system-ui,sans-serif'; ctx.shadowColor = '#ff8a3d'; ctx.shadowBlur = 14;
-    ctx.fillText(msg.text, W / 2, H * .3); ctx.shadowBlur = 0; ctx.globalAlpha = 1;
+    ctx.font = '800 30px system-ui,sans-serif';
+    ctx.fillText(msg.text, W / 2, H * .3); ctx.globalAlpha = 1;
   }
 }
 
@@ -295,8 +321,6 @@ resize(); spawnShip();
 for (let i = 0; i < 5; i++){ rocks.push(makeRock(3 - (i % 3), Math.random() * W, Math.random() * H, .6)); }  // drifting rocks behind the title
 ship.alive = false;
 updateMute(); hud();
-// let the title-screen rocks drift
-(function titleDrift(){ if (state === 'title'){ for (const r of rocks){ r.x += r.vx / 60; r.y += r.vy / 60; r.rot += r.spin / 60; wrap(r); } requestAnimationFrame(titleDrift); } })();
 requestAnimationFrame(frame);
 window.__ad = { get state(){ return state; }, get rocks(){ return rocks; }, get ship(){ return ship; }, get wave(){ return wave; }, get score(){ return score; }, newGame };
 }

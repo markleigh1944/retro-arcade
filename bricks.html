@@ -81,7 +81,7 @@ const LAYOUTS = [
 ];
 
 const $ = id => document.getElementById(id);
-const cv = $('c'), ctx = cv.getContext('2d');
+const cv = $('c'), ctx = cv.getContext('2d', {alpha: false});
 let scale = 1, dpr = 1;
 let state = 'title', prevState = null;
 let score = 0, high = +(localStorage.getItem('nb-high') || 0), lives = 3, level = 1;
@@ -262,43 +262,64 @@ function gameOver(){
 }
 
 // ---------- drawing ----------
-function rr(x, y, w, h, r){ ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x, y, w, h, r) : ctx.rect(x, y, w, h); }
+// Glowing shapes are drawn once into small images and reused every frame.
+// (Drawing glow live each frame is very slow on phones and made the game stutter.)
+const cache = new Map();
+function rr(g, x, y, w, h, r){ g.beginPath(); g.roundRect ? g.roundRect(x, y, w, h, r) : g.rect(x, y, w, h); }
+function sprite(key, w, h, pad, fn){
+  let c = cache.get(key);
+  if (!c){
+    const k = scale * dpr;
+    c = document.createElement('canvas');
+    c.width = Math.ceil((w + pad * 2) * k); c.height = Math.ceil((h + pad * 2) * k);
+    const g = c.getContext('2d'); g.scale(k, k); g.translate(pad, pad); fn(g, k);
+    cache.set(key, c);
+  }
+  return c;
+}
+const blit = (c, x, y, w, h, pad) => ctx.drawImage(c, x - pad, y - pad, w + pad * 2, h + pad * 2);
+function brickSprite(br){
+  const flash = br.flash > 0;
+  const col = flash ? '#ffffff' : br.steel ? '#9aa3b8' : ROW_COLORS[br.row % ROW_COLORS.length];
+  return sprite(`b${col}${br.hp}${br.max}${br.steel}`, BW, BH, 8, (g, k) => {
+    g.shadowColor = col; g.shadowBlur = br.steel ? 0 : 7 * k;
+    g.fillStyle = col; g.globalAlpha = br.hp < br.max ? .55 : 1;
+    rr(g, 0, 0, BW, BH, 4); g.fill();
+    g.shadowBlur = 0; g.globalAlpha = 1;
+    g.fillStyle = 'rgba(255,255,255,.35)'; g.fillRect(3, 2, BW - 6, 3);
+    if (br.max === 2 && br.hp === 2){ g.strokeStyle = 'rgba(255,255,255,.8)'; g.lineWidth = 1.5; rr(g, 1.5, 1.5, BW - 3, BH - 3, 3); g.stroke(); }
+    if (br.steel){ g.strokeStyle = '#5b6478'; g.lineWidth = 1; g.beginPath(); g.moveTo(4, BH - 3); g.lineTo(BW - 4, 3); g.stroke(); }
+  });
+}
 function draw(){
   ctx.setTransform(dpr * scale, 0, 0, dpr * scale, 0, 0);
-  ctx.clearRect(0, 0, W, H);
-  ctx.fillStyle = '#120e2e'; ctx.fillRect(0, 0, W, H);
-  ctx.strokeStyle = 'rgba(160,120,255,.08)'; ctx.lineWidth = 1;
-  for (let x = 0; x <= W; x += 30){ ctx.beginPath(); ctx.moveTo(x, 30); ctx.lineTo(x, H); ctx.stroke(); }
-  ctx.fillStyle = 'rgba(160,120,255,.25)'; ctx.fillRect(0, 28, W, 2);
+  ctx.drawImage(sprite('bg', W, H, 0, g => {
+    g.fillStyle = '#120e2e'; g.fillRect(0, 0, W, H);
+    g.strokeStyle = 'rgba(160,120,255,.08)'; g.lineWidth = 1;
+    for (let x = 0; x <= W; x += 30){ g.beginPath(); g.moveTo(x, 30); g.lineTo(x, H); g.stroke(); }
+    g.fillStyle = 'rgba(160,120,255,.25)'; g.fillRect(0, 28, W, 2);
+  }), 0, 0, W, H);
   if (!bricks) return;
-  for (const br of bricks){
-    br.flash = Math.max(0, br.flash - 1 / 60);
-    let col = br.steel ? '#9aa3b8' : ROW_COLORS[br.row % ROW_COLORS.length];
-    if (br.flash > 0) col = '#ffffff';
-    ctx.shadowColor = col; ctx.shadowBlur = br.steel ? 0 : 10;
-    ctx.fillStyle = col; ctx.globalAlpha = br.hp < br.max ? .55 : 1;
-    rr(br.x, br.y, br.w, br.h, 4); ctx.fill();
-    ctx.shadowBlur = 0; ctx.globalAlpha = 1;
-    ctx.fillStyle = 'rgba(255,255,255,.35)'; ctx.fillRect(br.x + 3, br.y + 2, br.w - 6, 3);
-    if (br.max === 2 && br.hp === 2){ ctx.strokeStyle = 'rgba(255,255,255,.8)'; ctx.lineWidth = 1.5; rr(br.x + 1.5, br.y + 1.5, br.w - 3, br.h - 3, 3); ctx.stroke(); }
-    if (br.steel){ ctx.strokeStyle = '#5b6478'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(br.x + 4, br.y + br.h - 3); ctx.lineTo(br.x + br.w - 4, br.y + 3); ctx.stroke(); }
-  }
+  for (const br of bricks){ br.flash = Math.max(0, br.flash - 1 / 60); blit(brickSprite(br), br.x, br.y, br.w, br.h, 8); }
   for (const c of caps){
     const P = POWERS[c.k];
-    ctx.shadowColor = P.color; ctx.shadowBlur = 12; ctx.fillStyle = P.color;
-    rr(c.x - 14, c.y - 8, 28, 16, 8); ctx.fill(); ctx.shadowBlur = 0;
-    ctx.fillStyle = '#120e2e'; ctx.font = '800 12px system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(P.label, c.x, c.y + 1);
+    blit(sprite('c' + c.k, 28, 16, 8, (g, k) => {
+      g.shadowColor = P.color; g.shadowBlur = 8 * k; g.fillStyle = P.color;
+      rr(g, 0, 0, 28, 16, 8); g.fill(); g.shadowBlur = 0;
+      g.fillStyle = '#120e2e'; g.font = '800 12px system-ui,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText(P.label, 14, 9);
+    }), c.x - 14, c.y - 8, 28, 16, 8);
   }
   const pw = paddleWidth();
-  const g = ctx.createLinearGradient(0, paddle.y - 6, 0, paddle.y + 6);
-  g.addColorStop(0, '#9ffcff'); g.addColorStop(1, '#2fb8e8');
-  ctx.shadowColor = '#3fd0ff'; ctx.shadowBlur = 16; ctx.fillStyle = g;
-  rr(paddle.x - pw / 2, paddle.y - 6, pw, 12, 6); ctx.fill(); ctx.shadowBlur = 0;
-  for (const b of balls){
-    ctx.shadowColor = '#ff8ae2'; ctx.shadowBlur = 14; ctx.fillStyle = '#fff';
-    ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2); ctx.fill(); ctx.shadowBlur = 0;
-  }
+  blit(sprite('p' + pw, pw, 12, 12, (g, k) => {
+    const gr = g.createLinearGradient(0, 0, 0, 12); gr.addColorStop(0, '#9ffcff'); gr.addColorStop(1, '#2fb8e8');
+    g.shadowColor = '#3fd0ff'; g.shadowBlur = 10 * k; g.fillStyle = gr; rr(g, 0, 0, pw, 12, 6); g.fill();
+  }), paddle.x - pw / 2, paddle.y - 6, pw, 12, 12);
+  const ballImg = sprite('ball', 12, 12, 10, (g, k) => {
+    g.shadowColor = '#ff8ae2'; g.shadowBlur = 9 * k; g.fillStyle = '#fff';
+    g.beginPath(); g.arc(6, 6, 6, 0, Math.PI * 2); g.fill();
+  });
+  for (const b of balls) blit(ballImg, b.x - 6, b.y - 6, 12, 12, 10);
   for (const p of parts){ ctx.globalAlpha = Math.min(1, p.t * 2); ctx.fillStyle = p.color; ctx.fillRect(p.x - 2, p.y - 2, 4, 4); }
   ctx.globalAlpha = 1;
   // status strip
@@ -308,8 +329,8 @@ function draw(){
   if (slowT > 0){ ctx.fillStyle = POWERS.S.color; ctx.fillText('SLOW ' + Math.ceil(slowT), sx, 15); }
   if (msg){
     ctx.globalAlpha = Math.min(1, msg.t * 2); ctx.fillStyle = '#fff'; ctx.textAlign = 'center';
-    ctx.font = '800 24px system-ui,sans-serif'; ctx.shadowColor = '#d14dff'; ctx.shadowBlur = 12;
-    ctx.fillText(msg.text, W / 2, H * .62); ctx.shadowBlur = 0; ctx.globalAlpha = 1;
+    ctx.font = '800 24px system-ui,sans-serif';
+    ctx.fillText(msg.text, W / 2, H * .62); ctx.globalAlpha = 1;
   }
   if (state === 'play' && balls.some(b => b.stuck) && !msg){
     ctx.fillStyle = 'rgba(255,255,255,.7)'; ctx.textAlign = 'center'; ctx.font = '700 15px system-ui,sans-serif';
@@ -320,7 +341,7 @@ function draw(){
 // ---------- input & layout ----------
 function resize(){
   const st = $('stage'), w = st.clientWidth - 8, h = st.clientHeight - 22;
-  scale = Math.min(w / W, h / H); dpr = Math.min(window.devicePixelRatio || 1, 3);
+  scale = Math.min(w / W, h / H); dpr = Math.min(window.devicePixelRatio || 1, 2); cache.clear();
   cv.style.width = W * scale + 'px'; cv.style.height = H * scale + 'px';
   cv.width = Math.round(W * scale * dpr); cv.height = Math.round(H * scale * dpr);
 }
